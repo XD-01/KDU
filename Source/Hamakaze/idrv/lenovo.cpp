@@ -61,24 +61,54 @@ BOOL WINAPI LddpVirtualToPhysical(
     PAGE_TYPE PageType;
     MI_PTE_HIERARCHY PteHierarchy = { 0, 0, 0, 0 };
 
+    *PhysicalAddress = 0;
+
+    //
+    // supCreatePteHierarchy implements the 4-level paging scheme only.
+    // On a 5-level paging system the calculated PTE address is wrong, so fail
+    // instead of silently returning a bogus physical address.
+    //
+    if (g_UseLA57 || g_MiPteBase == 0) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+
     supCreatePteHierarchy(VirtualAddress, &PteHierarchy, g_MiPteBase);
 
     PageTableEntry.Value = 0;
+    PageType = PageTypePte;
 
-    LddReadVirtualAddressPrimitive(DeviceHandle,
+    if (!LddReadVirtualAddressPrimitive(DeviceHandle,
         PteHierarchy.PTE,
-        &PageTableEntry.Value);
+        &PageTableEntry.Value))
+    {
+        SetLastError(ERROR_READ_FAULT);
+        return FALSE;
+    }
 
-    if (PageTableEntry.Value == 0) {
+    if (!PageTableEntry.HardwarePte.Valid) {
 
-        LddReadVirtualAddressPrimitive(DeviceHandle,
+        if (!LddReadVirtualAddressPrimitive(DeviceHandle,
             PteHierarchy.PDE,
-            &PageTableEntry.Value);
+            &PageTableEntry.Value))
+        {
+            SetLastError(ERROR_READ_FAULT);
+            return FALSE;
+        }
+
+        //
+        // Only a present large page PDE describes a valid 2MB mapping. A PDE of
+        // a paged out 4KB page points to the page table page itself, using it
+        // would produce a bogus physical address.
+        //
+        if (!PageTableEntry.HardwarePte.Valid ||
+            !PageTableEntry.HardwarePte.LargePage)
+        {
+            SetLastError(ERROR_INVALID_ADDRESS);
+            return FALSE;
+        }
 
         PageType = PageTypePde;
-    }
-    else {
-        PageType = PageTypePte;
     }
 
     switch (PageType) {
@@ -211,29 +241,6 @@ BOOL LddReadVirtualAddressPrimitive(
 }
 
 /*
-* LddReadWritePhysicalMemoryStub
-*
-* Purpose:
-*
-* Stub.
-*
-*/
-BOOL WINAPI LddReadWritePhysicalMemoryStub(
-    _In_ HANDLE DeviceHandle,
-    _In_ ULONG_PTR PhysicalAddress,
-    _In_ PVOID Buffer,
-    _In_ ULONG NumberOfBytes)
-{
-    UNREFERENCED_PARAMETER(DeviceHandle);
-    UNREFERENCED_PARAMETER(PhysicalAddress);
-    UNREFERENCED_PARAMETER(Buffer);
-    UNREFERENCED_PARAMETER(NumberOfBytes);
-
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return FALSE;
-}
-
-/*
 * LddReadKernelVirtualMemory
 *
 * Purpose:
@@ -260,6 +267,18 @@ BOOL WINAPI LddReadKernelVirtualMemory(
     BYTE valueRead;
 
     for (ULONG i = 0; i < NumberOfBytes; i++) {
+
+        //
+        // Re-translate on every page boundary, physical memory of the next
+        // virtual page is not guaranteed to be contiguous.
+        //
+        if (i != 0 && (((Address + i) & (PAGE_SIZE - 1)) == 0)) {
+
+            if (!LddpVirtualToPhysical(DeviceHandle, Address + i, &physAddress))
+                return FALSE;
+
+            address = physAddress;
+        }
 
         valueRead = 0;
         tmpValue = 0;
@@ -307,6 +326,18 @@ BOOL WINAPI LddWriteKernelVirtualMemory(
     BYTE valueWrite;
 
     for (ULONG i = 0; i < NumberOfBytes; i++) {
+
+        //
+        // Re-translate on every page boundary, physical memory of the next
+        // virtual page is not guaranteed to be contiguous.
+        //
+        if (i != 0 && (((Address + i) & (PAGE_SIZE - 1)) == 0)) {
+
+            if (!LddpVirtualToPhysical(DeviceHandle, Address + i, &physAddress))
+                return FALSE;
+
+            address = physAddress;
+        }
 
         valueWrite = BufferPtr[i];
         if (!LddWritePhysicalMemoryPrimitive(DeviceHandle,

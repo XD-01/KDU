@@ -102,6 +102,9 @@ BOOL WINAPI WRZeroWritePhysicalMemory(
 
         supFreeLockedMemory(pRequest, size);
     }
+    else {
+        dwError = GetLastError();
+    }
 
     SetLastError(dwError);
     return bResult;
@@ -188,6 +191,75 @@ BOOL WINAPI WRZeroVirtualToPhysical(
 }
 
 /*
+* WRZeroReadWriteKernelVirtualMemory
+*
+* Purpose:
+*
+* Read/Write virtual memory.
+*
+* N.B. Translation is performed per 4KB page, see WinIoReadWriteKernelVirtualMemory.
+*
+*/
+static BOOL WRZeroReadWriteKernelVirtualMemory(
+    _In_ HANDLE DeviceHandle,
+    _In_ ULONG_PTR Address,
+    _Inout_updates_bytes_(NumberOfBytes) PVOID Buffer,
+    _In_ ULONG NumberOfBytes,
+    _In_ BOOL DoWrite)
+{
+    ULONG_PTR physicalAddress;
+    ULONG_PTR virtualAddress = Address;
+    ULONG remaining = NumberOfBytes;
+    ULONG chunk;
+    PBYTE ptr = (PBYTE)Buffer;
+
+    SetLastError(ERROR_SUCCESS);
+
+    while (remaining) {
+
+        chunk = PAGE_SIZE - (ULONG)(virtualAddress & (PAGE_SIZE - 1));
+        if (chunk > remaining)
+            chunk = remaining;
+
+        if (!WRZeroVirtualToPhysical(DeviceHandle,
+            virtualAddress,
+            &physicalAddress))
+        {
+            return FALSE;
+        }
+
+        if (DoWrite) {
+
+            if (!WRZeroWritePhysicalMemory(DeviceHandle,
+                physicalAddress,
+                ptr,
+                chunk))
+            {
+                return FALSE;
+            }
+
+        }
+        else {
+
+            if (!WRZeroReadPhysicalMemory(DeviceHandle,
+                physicalAddress,
+                ptr,
+                chunk))
+            {
+                return FALSE;
+            }
+
+        }
+
+        virtualAddress += chunk;
+        ptr += chunk;
+        remaining -= chunk;
+    }
+
+    return TRUE;
+}
+
+/*
 * WRZeroReadKernelVirtualMemory
 *
 * Purpose:
@@ -201,25 +273,11 @@ BOOL WINAPI WRZeroReadKernelVirtualMemory(
     _Out_writes_bytes_(NumberOfBytes) PVOID Buffer,
     _In_ ULONG NumberOfBytes)
 {
-    BOOL bResult;
-    ULONG_PTR physicalAddress = 0;
-
-    SetLastError(ERROR_SUCCESS);
-
-    bResult = WRZeroVirtualToPhysical(DeviceHandle,
+    return WRZeroReadWriteKernelVirtualMemory(DeviceHandle,
         Address,
-        &physicalAddress);
-
-    if (bResult) {
-
-        bResult = WRZeroReadPhysicalMemory(DeviceHandle,
-            physicalAddress,
-            Buffer,
-            NumberOfBytes);
-
-    }
-
-    return bResult;
+        Buffer,
+        NumberOfBytes,
+        FALSE);
 }
 
 /*
@@ -236,25 +294,11 @@ BOOL WINAPI WRZeroWriteKernelVirtualMemory(
     _Out_writes_bytes_(NumberOfBytes) PVOID Buffer,
     _In_ ULONG NumberOfBytes)
 {
-    BOOL bResult;
-    ULONG_PTR physicalAddress = 0;
-
-    SetLastError(ERROR_SUCCESS);
-
-    bResult = WRZeroVirtualToPhysical(DeviceHandle,
+    return WRZeroReadWriteKernelVirtualMemory(DeviceHandle,
         Address,
-        &physicalAddress);
-
-    if (bResult) {
-
-        bResult = WRZeroWritePhysicalMemory(DeviceHandle,
-            physicalAddress,
-            Buffer,
-            NumberOfBytes);
-
-    }
-
-    return bResult;
+        Buffer,
+        NumberOfBytes,
+        TRUE);
 }
 
 /*

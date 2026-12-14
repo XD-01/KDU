@@ -309,7 +309,7 @@ BOOL BuildDatabase(
         // 2. Check for duplicate IDs
         for (i = 1; i < Count; i++) {
             if (g_Items[i].Id == g_Items[i - 1].Id) {
-                OutputDebugStringA("Duplicate resource ID\n");
+                printf_s("Duplicate resource ID %lu\n", g_Items[i].Id);
                 break;
             }
         }

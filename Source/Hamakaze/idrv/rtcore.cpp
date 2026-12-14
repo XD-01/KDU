@@ -87,7 +87,7 @@ BOOL WINAPI RTCoreReadMsr(
         return FALSE;
     }
 
-    *Value = (request.ValueLow & 0xfffff000ul) | ((ULONG64)request.ValueHigh << 32);
+    *Value = (ULONG64)request.ValueLow | ((ULONG64)request.ValueHigh << 32);
 
     return TRUE;
 }

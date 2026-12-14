@@ -99,6 +99,9 @@ BOOL WINAPI LHAWritePhysicalMemory(
 
         supFreeLockedMemory(pRequest, size);
     }
+    else {
+        dwError = GetLastError();
+    }
 
     SetLastError(dwError);
     return bResult;

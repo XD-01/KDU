@@ -255,6 +255,12 @@ BOOL WINAPI NetEaseReadVirtualMemory(
     BYTE packetBuffer[16];
     NEAC_READ_PACKET* ptr = (NEAC_READ_PACKET*)packetBuffer;
 
+    //
+    // The packet is smaller than the buffer, uninitialized stack bytes must
+    // not be sent to the driver.
+    //
+    RtlSecureZeroMemory(packetBuffer, sizeof(packetBuffer));
+
     ptr->Opcode = OpCode_ReadVM;
     ptr->Src = (PVOID)VirtualAddress;
     ptr->Size = NumberOfBytes;
@@ -281,6 +287,12 @@ BOOL WINAPI NetEaseWriteVirtualMemory(
     DWORD bytesReturned;
     BYTE buffer[32];
     NEAC_WRITE_PACKET* ptr = (NEAC_WRITE_PACKET*)buffer;
+
+    //
+    // The packet is smaller than the buffer, uninitialized stack bytes must
+    // not be sent to the driver.
+    //
+    RtlSecureZeroMemory(buffer, sizeof(buffer));
 
     ptr->Opcode = OpCode_WriteVM;
     ptr->Dst = (PVOID)VirtualAddress;

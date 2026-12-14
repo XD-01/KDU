@@ -76,6 +76,16 @@ BOOL TpwReadWritePhysicalMemory(
             if (!NT_SUCCESS(ntStatus))
                 return FALSE;
 
+            //
+            // Reject a short transfer when the driver reports one, otherwise
+            // the zero filled buffer is returned as if it was real data.
+            //
+            if (ioStatus.Information != 0 &&
+                ioStatus.Information != sizeof(buffer))
+            {
+                return FALSE;
+            }
+
             pBuffer[i] = (BYTE)(buffer[1].LowPart & 0xFF);
         }
     }

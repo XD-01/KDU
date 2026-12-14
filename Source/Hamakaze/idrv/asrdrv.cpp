@@ -213,6 +213,12 @@ BOOL AsrCallDriver(
         sizeof(outBuffer),
         &ioStatus);
 
+    //
+    // Encrypted request is allocated by AsrEncryptDriverRequest.
+    //
+    if (pvEncryptedCommand)
+        supHeapFree(pvEncryptedCommand);
+
     return NT_SUCCESS(status);
 }
 
@@ -289,8 +295,24 @@ BOOL WINAPI RweReadPhysicalMemory(
     ASR_RWE_REQUEST request;
 
     ULONG_PTR mapAddress = (PhysicalAddress & ~(PAGE_SIZE - 1));
-    ULONG size = ALIGN_UP_BY(NumberOfBytes, PAGE_SIZE);
-    PVOID data = (ASR_RWE_REQUEST*)supAllocateLockedMemory(size,
+    ULONG_PTR offset = PhysicalAddress - mapAddress;
+    ULONG_PTR mapSize = offset + (ULONG_PTR)NumberOfBytes;
+    ULONG size;
+    PVOID data;
+
+    if (mapSize > (ULONG_PTR)MAXULONG - (PAGE_SIZE - 1)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    //
+    // The mapped window must cover the in-page offset plus the requested
+    // length, and the copy must use the requested length, not the aligned
+    // window size.
+    //
+    size = (ULONG)ALIGN_UP_BY(mapSize, PAGE_SIZE);
+
+    data = supAllocateLockedMemory(size,
         MEM_COMMIT | MEM_RESERVE,
         PAGE_READWRITE);
 
@@ -310,7 +332,7 @@ BOOL WINAPI RweReadPhysicalMemory(
             &request,
             sizeof(request)))
         {
-            RtlCopyMemory(Buffer, RtlOffsetToPointer(data, PhysicalAddress - mapAddress), size);
+            RtlCopyMemory(Buffer, RtlOffsetToPointer(data, offset), NumberOfBytes);
             bResult = TRUE;
         }
 

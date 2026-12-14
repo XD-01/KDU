@@ -345,6 +345,9 @@ BOOL WINAPI NalReadVirtualMemoryEx(
 
                 NalUnmapAddress(DeviceHandle, newVirt, NumberOfBytes);
             }
+            else {
+                dwError = GetLastError();
+            }
         }
         else {
             dwError = GetLastError();

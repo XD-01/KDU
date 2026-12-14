@@ -914,8 +914,8 @@ static KDU_PROVIDER g_KDUProviders[] =
         (provWriteKernelVM)LddWriteKernelVirtualMemory,
 
         (provVirtualToPhysical)LddpVirtualToPhysical,
-        (provReadPhysicalMemory)LddReadWritePhysicalMemoryStub,
-        (provWritePhysicalMemory)LddReadWritePhysicalMemoryStub,
+        (provReadPhysicalMemory)NULL,
+        (provWritePhysicalMemory)NULL,
 
         (provValidatePrerequisites)NULL,
 

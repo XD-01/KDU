@@ -40,6 +40,8 @@ BOOL WINAPI PhmpReadWritePhysicalMemory(
     NTSTATUS ntStatus;
     PHYSMEM_MAP_IN request;
 
+    RtlSecureZeroMemory(&request, sizeof(request));
+
     request.ullPhysicalAddress = PhysicalAddress;
     request.ulMapSize = NumberOfBytes;
 
@@ -56,14 +58,30 @@ BOOL WINAPI PhmpReadWritePhysicalMemory(
         return FALSE;
     }
 
-    SetFilePointer(DeviceHandle, 0, NULL, FILE_BEGIN);
+    if (SetFilePointer(DeviceHandle, 0, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER &&
+        GetLastError() != NO_ERROR)
+    {
+        return FALSE;
+    }
 
     if (DoWrite)
         bResult = WriteFile(DeviceHandle, Buffer, NumberOfBytes, &bytesIO, NULL);
     else
         bResult = ReadFile(DeviceHandle, Buffer, NumberOfBytes, &bytesIO, NULL);
 
-    return bResult;
+    if (!bResult)
+        return FALSE;
+
+    //
+    // A short transfer leaves the tail of the buffer untouched/uninitialized,
+    // it must not be reported as a full success.
+    //
+    if (bytesIO != NumberOfBytes) {
+        SetLastError(DoWrite ? ERROR_WRITE_FAULT : ERROR_READ_FAULT);
+        return FALSE;
+    }
+
+    return TRUE;
 }
 
 /*

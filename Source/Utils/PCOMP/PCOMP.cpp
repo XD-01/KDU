@@ -32,7 +32,14 @@ extern "C" {
 }
 #endif
 
-#define PROVIDER_RES_KEY_DEFAULT        ' uwu'
+#include "../../Shared/consts.h"
+
+//
+// Must match PROVIDER_RES_KEY used by the loader, otherwise the produced
+// resource is silently undecryptable and the corresponding provider fails
+// only at runtime.
+//
+#define PROVIDER_RES_KEY_DEFAULT        PROVIDER_RES_KEY
 
 #define supHeapAlloc(Size) RtlAllocateHeap(NtCurrentPeb()->ProcessHeap, HEAP_ZERO_MEMORY, Size)
 #define supHeapFree(Ptr) RtlFreeHeap(NtCurrentPeb()->ProcessHeap, 0, Ptr)

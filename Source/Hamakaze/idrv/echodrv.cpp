@@ -55,15 +55,41 @@ BOOL WINAPI EchoDrvReadWriteVirtualMemory(
         request.ToAddress = Buffer;
     }
 
+    if (gEchoDrvClientHandle == NULL) {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+
     request.BufferSize = (SIZE_T)NumberOfBytes;
     request.ProcessHandle = gEchoDrvClientHandle;
 
-    return supCallDriver(DeviceHandle,
+    if (!supCallDriver(DeviceHandle,
         IOCTL_ECHODRV_COPYVM,
         &request,
         sizeof(request),
         &request,
-        sizeof(request));
+        sizeof(request)))
+    {
+        return FALSE;
+    }
+
+    //
+    // The driver reports the outcome of the copy itself, a failed or partial
+    // copy must not be treated as a success.
+    //
+    if (!request.bSuccess) {
+        SetLastError(DoWrite ? ERROR_WRITE_FAULT : ERROR_READ_FAULT);
+        return FALSE;
+    }
+
+    if (request.NumberOfBytesCopied != 0 &&
+        request.NumberOfBytesCopied != (SIZE_T)NumberOfBytes)
+    {
+        SetLastError(ERROR_PARTIAL_COPY);
+        return FALSE;
+    }
+
+    return TRUE;
 }
 
 /*
@@ -162,8 +188,12 @@ BOOL WINAPI EchoDrvRegisterDriver(
             &procRequest,
             sizeof(procRequest));
 
-        if (bResult)
+        if (bResult && procRequest.bSuccess && procRequest.ProcessHandle) {
             gEchoDrvClientHandle = procRequest.ProcessHandle;
+        }
+        else {
+            bResult = FALSE;
+        }
 
     }
 
@@ -185,8 +215,10 @@ BOOL WINAPI EchoDrvUnregisterDriver(
     UNREFERENCED_PARAMETER(DeviceHandle);
     UNREFERENCED_PARAMETER(Param);
 
-    if (gEchoDrvClientHandle)
+    if (gEchoDrvClientHandle) {
         NtClose(gEchoDrvClientHandle);
+        gEchoDrvClientHandle = NULL;
+    }
 
     return TRUE;
 }
@@ -220,7 +252,17 @@ BOOL WINAPI EchoDrvOpenProcess(
         &procRequest,
         sizeof(procRequest));
 
-    *ProcessHandle = procRequest.ProcessHandle;
+    if (bResult && procRequest.bSuccess && procRequest.ProcessHandle) {
+        *ProcessHandle = procRequest.ProcessHandle;
+        return TRUE;
+    }
 
-    return bResult;
+    //
+    // Never expose the process id / a stale value as a handle.
+    //
+    if (bResult)
+        SetLastError(ERROR_INVALID_HANDLE);
+
+    *ProcessHandle = NULL;
+    return FALSE;
 }

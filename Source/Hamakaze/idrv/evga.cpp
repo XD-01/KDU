@@ -79,6 +79,11 @@ BOOL WINAPI EvgaReadPhysicalMemory(
 *
 * Write physical memory through MmMapIoSpace.
 *
+* N.B. The driver writes sizeof(ULONG_PTR) bytes per request regardless of the
+* requested length, so a byte granular write is implemented as an aligned
+* read-modify-write of the containing ULONG_PTR block. Writing a truncated
+* value would zero the bytes following the requested range.
+*
 */
 _Success_(return != FALSE)
 BOOL WINAPI EvgaWritePhysicalMemory(
@@ -90,14 +95,37 @@ BOOL WINAPI EvgaWritePhysicalMemory(
     EVGA_ELEETX1_WRITE_REQUEST request;
 
     PBYTE BufferPtr = (PBYTE)Buffer;
+    ULONG_PTR block, endAddress, value;
+    ULONG offset, i;
+    const ULONG unitSize = (ULONG)sizeof(ULONG_PTR);
 
-    ULONG_PTR address = PhysicalAddress;
-    ULONG writeBytes = 0;
+    if (NumberOfBytes == 0)
+        return TRUE;
 
-    for (ULONG i = 0; i < NumberOfBytes; i++) {
+    endAddress = PhysicalAddress + NumberOfBytes;
 
-        request.Value = BufferPtr[i];
-        request.Address.QuadPart = address;
+    for (block = PhysicalAddress & ~((ULONG_PTR)unitSize - 1);
+        block < endAddress;
+        block += unitSize)
+    {
+        value = 0;
+
+        if (!EvgaReadPhysicalMemory(DeviceHandle, block, &value, unitSize))
+            return FALSE;
+
+        offset = (block < PhysicalAddress) ?
+            (ULONG)(PhysicalAddress - block) : 0;
+
+        for (i = offset; i < unitSize; i++) {
+
+            if (block + i >= endAddress)
+                break;
+
+            ((PBYTE)&value)[i] = BufferPtr[(block + i) - PhysicalAddress];
+        }
+
+        request.Address.QuadPart = block;
+        request.Value = value;
 
         if (!supCallDriver(DeviceHandle,
             IOCTL_EVGA_ELEETX1_WRITE_PHYSMEM,
@@ -106,12 +134,9 @@ BOOL WINAPI EvgaWritePhysicalMemory(
             NULL,
             0))
         {
-            break;
+            return FALSE;
         }
-
-        address += sizeof(BYTE);
-        writeBytes += sizeof(BYTE);
     }
 
-    return (writeBytes == NumberOfBytes);
+    return TRUE;
 }

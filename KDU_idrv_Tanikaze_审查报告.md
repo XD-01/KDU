@@ -279,4 +279,58 @@ drv/*.bin  --PCOMP(密钥 XOR + msdelta 压缩)-->  .bin
 
 ---
 
-*本报告仅为静态审查结论与修复方案，未修改仓库任何文件。*
+## 9. 附录：本轮修复对照（已落地）
+
+> 以下改动只涉及 `idrv`、`Tanikaze`、`compress.cpp`、`provdb.cpp`、`Utils`。`kduprov.cpp` / `victim.cpp` 按约定未改动，相关缺口见 §9.2。
+> 注意：`tanikaze.h` 的元数据改动需重新编译 `drv64.dll`（发布名 `dw.bin`）才会在运行期生效。
+
+### 9.1 已修改文件与问题映射
+
+| 问题 | 文件 | 改动 |
+|---|---|---|
+| KDU-03 | [winio.cpp:580](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/winio.cpp#L580-L660) | 新增 `WinIoReadWriteKernelVirtualMemory`，按 4KB 页逐页翻译；读写入口改为薄封装 |
+| KDU-03 | [winring0.cpp:193](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/winring0.cpp#L193-L285) | 同上，`WRZeroReadWriteKernelVirtualMemory` |
+| KDU-03 / KDU-04 | [lenovo.cpp:262](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/lenovo.cpp#L262-L356) | 读写循环在页边界重新翻译；V2P 校验 IOCTL 返回值与 PTE/PDE 有效位，2MB 页要求 `LargePage` |
+| KDU-04 | [lenovo.cpp:66](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/lenovo.cpp#L66-L74) | 5 级页表（LA57）时返回 `ERROR_NOT_SUPPORTED`，不再产出错误物理地址（待 VM 验证后可改为 5 级掩码实现） |
+| KDU-09 | [kduplist.h:916](file:///workspace/KDU-c33510d1/Source/Hamakaze/kduplist.h#L916-L918)、[tanikaze.h](file:///workspace/KDU-c33510d1/Source/Tanikaze/tanikaze.h) | 移除 stub 注册（改 NULL），`LENOVO_DD` flags 改为 `PREFER_VIRTUAL`；删除 `LddReadWritePhysicalMemoryStub` 实现与声明 |
+| KDU-20 | [tanikaze.h](file:///workspace/KDU-c33510d1/Source/Tanikaze/tanikaze.h) | ZEMANA(25)、ECHODRV(39)、NVOCLOCK(40)、IREC(41)、RAZER(43) 补 `NO_FORCED_SD` |
+| KDU-15 | [provdb.cpp:25](file:///workspace/KDU-c33510d1/Source/Hamakaze/provdb.cpp#L25-L45) | 内置表 `NumberOfEntries` 置 0，使空表被 `KDUProviderValidateDb` 拒绝而不是当作 1 条全零条目 |
+| KDU-16 | [compress.cpp:33](file:///workspace/KDU-c33510d1/Source/Hamakaze/compress.cpp#L33-L129) | `KDULookupResourceFromDatabase` 增加 `DatabaseSize` 参数，校验签名/版本/条目数上限/ID 严格升序/每条 `Offset+Size` 边界；调用点传入实际资源长度 |
+| KDU-05 | [asrdrv.cpp:288](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/asrdrv.cpp#L288-L337) | 映射长度改为 `offset + NumberOfBytes` 并按 `NumberOfBytes` 拷贝，移除页对齐越界拷贝 |
+| KDU-06 | [evga.cpp:89](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/evga.cpp#L89-L145) | 单字节写改为 8 字节对齐读-改-写，避免末尾 7 字节被清零 |
+| KDU-07 | [echodrv.cpp:37](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/echodrv.cpp#L37-L95) | 校验 `bSuccess`/`NumberOfBytesCopied`；客户端句柄判空、关闭后置 NULL；`OpenProcess` 失败不返回 PID 伪装句柄 |
+| KDU-08 | [hilscher.cpp:31](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/hilscher.cpp#L31-L90) | 校验 `SetFilePointer` 与 `bytesIO == NumberOfBytes`；请求结构清零 |
+| KDU-10 / KDU-12 / KDU-31 | [dbk.cpp](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/dbk.cpp) | `bSuccess`/`bResult` 正确接收返回值；5 处 `supCallDriver` 改用 BOOL；shellcode 尺寸检查移到拷贝之前 |
+| KDU-21 | [asrdrv.cpp:213](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/asrdrv.cpp#L213-L222) | `AsrCallDriver` 释放加密请求缓冲 |
+| KDU-22 | [winio.cpp:903](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/winio.cpp#L903-L922) | `WinIoRegisterDriver` 入口整体复位 IOCTL/映射例程/64 位地址/offset/AES key |
+| KDU-23 | [tpw.cpp:94](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/tpw.cpp#L94-L160) | 读路径校验 `ioStatus.Information`（仅当驱动上报非零时判定短读） |
+| KDU-26 | [netease.cpp:255](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/netease.cpp#L255-L300) | 读/写请求缓冲先清零，不再把栈残留发给驱动 |
+| KDU-28 | [rtcore.cpp:90](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/rtcore.cpp#L90) | 去掉 MSR 低 12 位掩码 |
+| KDU-29 | [intel.cpp:336](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/intel.cpp#L336-L354)、[lha.cpp:65](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/lha.cpp#L65-L110)、[gmer.cpp:85](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/gmer.cpp#L85-L130)、[winring0.cpp:102](file:///workspace/KDU-c33510d1/Source/Hamakaze/idrv/winring0.cpp#L102-L108) | 分配/映射失败时设置真实错误码，不再返回 `ERROR_SUCCESS` |
+| KDU-19 | [PCOMP.cpp:35](file:///workspace/KDU-c33510d1/Source/Utils/PCOMP/PCOMP.cpp#L35-L42) | 默认压缩密钥改为引用 `consts.h` 的 `PROVIDER_RES_KEY` |
+| KDU-34 | [DBPACK.cpp:311](file:///workspace/KDU-c33510d1/Source/Utils/DBPACK/DBPACK.cpp#L311-L315) | 重复 ID 从 `OutputDebugStringA` 改为 `printf_s`，Release 下可见 |
+
+### 9.2 交给客户端侧（`kduprov.cpp` / `victim.cpp` 等用户态加载路径）
+
+| 问题 | 位置 | 需要做的事 |
+|---|---|---|
+| KDU-01 | `kduprov.cpp:1294` | 设备打开失败分支调用 `KDUProvStopVulnerableDriver`，避免驱动常驻 + 临时文件/服务键残留 |
+| KDU-02 | `kduprov.cpp:1340` | 把“卸载驱动”与“清理痕迹（服务键 + 安全擦除文件）”拆开，`NO_UNLOAD_SUP` 仍执行后者 |
+| KDU-11 | `kduprov.cpp:303`、`386` | 仅在 `Context->ServiceName` 非空（本次真正创建服务）时卸载；复用第三方已加载驱动时只关句柄 |
+| KDU-13 | `kduprov.cpp:1098` | DB 无此 ProviderId 时返回 NULL 而不是静默替换为 0；`KDUProviderUnloadDB` 时清空 `g_KDUProviders[].LoadData`（当前为悬空指针） |
+| KDU-14 | `kduprov.cpp:576` | `KDUProviderValidateDb` 增加：条目数 == `KDUProvGetCount()`、逐条 `ProviderId` 合法且唯一、`ResourceId != 0`、`DriverName/DeviceName` 非空、`MinNT <= MaxNT` |
+| KDU-17 | `kduprov.cpp:647` | `HWIDLOAD_DB` 路径增加签名/哈希或目录约束校验（当前可解析任意 DLL 的指针表） |
+| KDU-36 | `kduprov.cpp:1256` | 检查 `supBuildRandomTempFile` 返回值，失败时给出明确错误 |
+
+### 9.3 本轮明确未改（需实机/反汇编确认或属结构性改造）
+
+- KDU-18：非 PE 载荷的校验和判断恒真。直接改会使 `IDR_DATA_*`（`.cat`/`.inf`）提取失败，需先确定这些资源是否应纳入校验。
+- KDU-23（nvidia/dell 部分）：需要先确认驱动是否回填 `Information`，否则严格校验可能使原本可用的 provider 失败。
+- KDU-24：`Zdc/Dbk/DbUtil/NetEase` 各自实现的加载路径合并为统一入口，牵涉卸载与留痕语义，建议在 VM 快照内单独做。
+- KDU-27：`kdu.db` 生成步骤纳入构建（并让 manifest 与 `consts.h` 交叉校验）。
+- KDU-30：`hp.h` / `ipcdec.h` 的 `pack(1)` 结构需用驱动反汇编确认。
+- KDU-33 / KDU-35：DB schema v2（偏移 + 哈希）与 `export.def` 的 `DATA` 修饰。
+
+---
+
+*§1–§8 为静态审查结论；§9 为按本报告落地的修复对照，修复后仓库仅改动上列文件。*

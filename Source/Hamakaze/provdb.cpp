@@ -22,12 +22,19 @@
 //
 // Empty, optional use. Should replicate Tanikaze db layout.
 //
+// N.B. EntryCount is intentionally zero: this build embeds no driver resources
+// (see resource.rc), so an "empty" table must be rejected by the database
+// validation instead of being accepted as a single all-zero entry that later
+// fails with a bogus provider at index 0.
+//
 KDU_DB_ENTRY gEmbeddedProvEntry[] = { {} };
+
+#define KDU_EMBEDDED_DB_ENTRIES 0
 
 extern "C" {
 
     KDU_DB gProvTableEmbedded = {
-        RTL_NUMBER_OF(gEmbeddedProvEntry),
+        KDU_EMBEDDED_DB_ENTRIES,
         gEmbeddedProvEntry
     };
 

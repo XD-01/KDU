@@ -577,6 +577,63 @@ BOOL WINAPI WinIoVirtualToPhysical(
 }
 
 /*
+* WinIoReadWriteKernelVirtualMemory
+*
+* Purpose:
+*
+* Read/Write virtual memory.
+*
+* N.B. Translation is performed per 4KB page. Translating only the first page
+* and then walking physical memory linearly silently reads/writes an unrelated
+* physical page as soon as the range crosses a page boundary.
+*
+*/
+static BOOL WinIoReadWriteKernelVirtualMemory(
+    _In_ HANDLE DeviceHandle,
+    _In_ ULONG_PTR Address,
+    _Inout_updates_bytes_(NumberOfBytes) PVOID Buffer,
+    _In_ ULONG NumberOfBytes,
+    _In_ BOOL DoWrite)
+{
+    ULONG_PTR physicalAddress;
+    ULONG_PTR virtualAddress = Address;
+    ULONG remaining = NumberOfBytes;
+    ULONG chunk;
+    PBYTE ptr = (PBYTE)Buffer;
+
+    SetLastError(ERROR_SUCCESS);
+
+    while (remaining) {
+
+        chunk = PAGE_SIZE - (ULONG)(virtualAddress & (PAGE_SIZE - 1));
+        if (chunk > remaining)
+            chunk = remaining;
+
+        if (!WinIoVirtualToPhysical(DeviceHandle,
+            virtualAddress,
+            &physicalAddress))
+        {
+            return FALSE;
+        }
+
+        if (!WinIoReadWritePhysicalMemory(DeviceHandle,
+            physicalAddress,
+            ptr,
+            chunk,
+            DoWrite))
+        {
+            return FALSE;
+        }
+
+        virtualAddress += chunk;
+        ptr += chunk;
+        remaining -= chunk;
+    }
+
+    return TRUE;
+}
+
+/*
 * WinIoReadKernelVirtualMemory
 *
 * Purpose:
@@ -590,26 +647,11 @@ BOOL WINAPI WinIoReadKernelVirtualMemory(
     _Out_writes_bytes_(NumberOfBytes) PVOID Buffer,
     _In_ ULONG NumberOfBytes)
 {
-    BOOL bResult;
-    ULONG_PTR physicalAddress = 0;
-
-    SetLastError(ERROR_SUCCESS);
-
-    bResult = WinIoVirtualToPhysical(DeviceHandle,
+    return WinIoReadWriteKernelVirtualMemory(DeviceHandle,
         Address,
-        &physicalAddress);
-
-    if (bResult) {
-
-        bResult = WinIoReadWritePhysicalMemory(DeviceHandle,
-            physicalAddress,
-            Buffer,
-            NumberOfBytes,
-            FALSE);
-
-    }
-
-    return bResult;
+        Buffer,
+        NumberOfBytes,
+        FALSE);
 }
 
 /*
@@ -626,26 +668,11 @@ BOOL WINAPI WinIoWriteKernelVirtualMemory(
     _In_reads_bytes_(NumberOfBytes) PVOID Buffer,
     _In_ ULONG NumberOfBytes)
 {
-    BOOL bResult;
-    ULONG_PTR physicalAddress = 0;
-
-    SetLastError(ERROR_SUCCESS);
-
-    bResult = WinIoVirtualToPhysical(DeviceHandle,
+    return WinIoReadWriteKernelVirtualMemory(DeviceHandle,
         Address,
-        &physicalAddress);
-
-    if (bResult) {
-
-        bResult = WinIoReadWritePhysicalMemory(DeviceHandle,
-            physicalAddress,
-            Buffer,
-            NumberOfBytes,
-            TRUE);
-
-    }
-
-    return bResult;
+        Buffer,
+        NumberOfBytes,
+        TRUE);
 }
 
 /*
@@ -879,8 +906,17 @@ BOOL WINAPI WinIoRegisterDriver(
 {
     ULONG DriverId = PtrToUlong(Param);
 
+    //
+    // Reset the whole per-provider state: stale values from a previously
+    // registered provider silently change the mapping semantics.
+    //
     g_WinIoMapIOCTL = IOCTL_WINIO_MAP_USER_PHYSICAL_MEMORY;
     g_WinIoUnmapIOCTL = IOCTL_WINIO_UNMAP_USER_PHYSICAL_MEMORY;
+    g_WinIoMapMemoryRoutine = WinIoMapMemory;
+    g_WinIoUnmapMemoryRoutine = WinIoUnmapMemory;
+    g_PhysAddress64bit = TRUE;
+    g_SpecifyOffset = FALSE;
+    g_pvAESKey = NULL;
 
     switch (DriverId) {
     case IDR_GLCKIO2:

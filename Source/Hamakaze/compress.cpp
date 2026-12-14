@@ -32,6 +32,7 @@
 */
 PVOID KDULookupResourceFromDatabase(
     _In_ PVOID Database,
+    _In_ ULONG DatabaseSize,
     _In_ DWORD ResourceId,
     _In_ DWORD* Size
 )
@@ -41,17 +42,67 @@ PVOID KDULookupResourceFromDatabase(
 
     LONG Left;
     LONG Right;
+    LONG Index;
+    ULONG HeaderSize, EntryCount;
+
+    if (Size)
+        *Size = 0;
+
+    if (Database == NULL || Size == NULL)
+        return NULL;
+
+    HeaderSize = sizeof(RESOURCE_DB_HEADER);
+
+    if (DatabaseSize < HeaderSize)
+        return NULL;
 
     Header = (RESOURCE_DB_HEADER*)Database;
 
-    if (Header->Signature != RESOURCE_DB_SIGNATURE) {
+    if (Header->Signature != RESOURCE_DB_SIGNATURE ||
+        Header->Version != RESOURCE_DB_VERSION)
+    {
+        SetLastError(ERROR_BAD_FORMAT);
+        return NULL;
+    }
+
+    EntryCount = Header->EntryCount;
+
+    //
+    // The entry table must fit into the resource and every entry must point
+    // inside it, otherwise a truncated or tampered database is walked out of
+    // bounds by the binary search below.
+    //
+    if (EntryCount == 0 ||
+        EntryCount > (DatabaseSize - HeaderSize) / sizeof(RESOURCE_DB_ENTRY))
+    {
+        SetLastError(ERROR_BAD_FORMAT);
         return NULL;
     }
 
     Entries = (RESOURCE_DB_ENTRY*)(Header + 1);
 
+    for (Index = 0; Index < (LONG)EntryCount; Index++) {
+
+        //
+        // Binary search requires a strictly ascending id sequence.
+        //
+        if (Index != 0 && Entries[Index - 1].Id >= Entries[Index].Id) {
+            SetLastError(ERROR_BAD_FORMAT);
+            return NULL;
+        }
+
+        if (Entries[Index].Size == 0 ||
+            Entries[Index].Offset < HeaderSize + EntryCount * sizeof(RESOURCE_DB_ENTRY) ||
+            Entries[Index].Offset > DatabaseSize ||
+            Entries[Index].Size > DatabaseSize - Entries[Index].Offset)
+        {
+            SetLastError(ERROR_BAD_FORMAT);
+            return NULL;
+        }
+    }
+
     Left = 0;
-    Right = (LONG)Header->EntryCount - 1;
+    Right = (LONG)EntryCount - 1;
 
     while (Left <= Right) {
 
@@ -146,7 +197,7 @@ PVOID KDULoadResource(
     if (dataPtr && dataSize) {
 
         if (!bSelf) {
-            dataPtr = (PBYTE)KDULookupResourceFromDatabase(dataPtr, ResourceId, &dataSize);
+            dataPtr = (PBYTE)KDULookupResourceFromDatabase(dataPtr, dataSize, ResourceId, &dataSize);
         }
 
         dataPtr = (PBYTE)KDUDecompressResource(dataPtr,
