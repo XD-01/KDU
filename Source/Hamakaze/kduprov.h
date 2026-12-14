@@ -218,6 +218,15 @@ typedef struct _KDU_CONTEXT {
     PKDU_VICTIM_PROVIDER Victim;
     KDU_PROVIDER_STATE ProviderState;
 
+    //
+    // Ownership tracking: only unload the provider driver and delete its
+    // service key when this process created them. A driver that was already
+    // loaded by vendor software must never be touched on release.
+    //
+    BOOL bLoadedByUs;
+    BOOL bServiceKeyCreated;
+    BOOL bVictimLoaded;
+
     //fields used by shellcode v3 only
     FIXED_UNICODE_STRING DriverObjectName;
     FIXED_UNICODE_STRING DriverRegistryPath;

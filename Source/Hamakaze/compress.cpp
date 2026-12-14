@@ -32,15 +32,21 @@
 */
 PVOID KDULookupResourceFromDatabase(
     _In_ PVOID Database,
+    _In_ DWORD DatabaseSize,
     _In_ DWORD ResourceId,
     _In_ DWORD* Size
 )
 {
     RESOURCE_DB_HEADER* Header;
     RESOURCE_DB_ENTRY* Entries;
+    DWORD EntryCount;
 
     LONG Left;
     LONG Right;
+
+    if (Database == NULL || DatabaseSize < sizeof(RESOURCE_DB_HEADER)) {
+        return NULL;
+    }
 
     Header = (RESOURCE_DB_HEADER*)Database;
 
@@ -48,18 +54,40 @@ PVOID KDULookupResourceFromDatabase(
         return NULL;
     }
 
+    //
+    // The entry table has to fit the resource block before it is indexed.
+    //
+    EntryCount = Header->EntryCount;
+    if (EntryCount == 0 ||
+        (ULONGLONG)sizeof(RESOURCE_DB_HEADER) +
+            (ULONGLONG)EntryCount * sizeof(RESOURCE_DB_ENTRY) > (ULONGLONG)DatabaseSize)
+    {
+        return NULL;
+    }
+
     Entries = (RESOURCE_DB_ENTRY*)(Header + 1);
 
     Left = 0;
-    Right = (LONG)Header->EntryCount - 1;
+    Right = (LONG)EntryCount - 1;
 
     while (Left <= Right) {
 
         LONG Mid;
         Mid = (Left + Right) / 2;
         if (Entries[Mid].Id == ResourceId) {
+
+            //
+            // The referenced payload must stay inside the same block.
+            //
+            if (Entries[Mid].Offset > DatabaseSize ||
+                Entries[Mid].Size > DatabaseSize - Entries[Mid].Offset)
+            {
+                return NULL;
+            }
+
             if (Size)
                 *Size = Entries[Mid].Size;
+
             return ((PBYTE)Database) + Entries[Mid].Offset;
         }
 
@@ -146,7 +174,10 @@ PVOID KDULoadResource(
     if (dataPtr && dataSize) {
 
         if (!bSelf) {
-            dataPtr = (PBYTE)KDULookupResourceFromDatabase(dataPtr, ResourceId, &dataSize);
+            dataPtr = (PBYTE)KDULookupResourceFromDatabase(dataPtr,
+                dataSize,
+                ResourceId,
+                &dataSize);
         }
 
         dataPtr = (PBYTE)KDUDecompressResource(dataPtr,

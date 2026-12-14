@@ -25,6 +25,80 @@
 
 BOOL g_UseLA57 = FALSE;
 
+//
+// Provider context and cleanup serialization. The console control handler and
+// the top level exception filter use them so that a terminated process still
+// unloads the provider and the victim driver it loaded.
+//
+static CRITICAL_SECTION g_CleanupLock;
+static BOOL g_CleanupLockReady = FALSE;
+static PKDU_CONTEXT g_pProvContext = NULL;
+static WCHAR g_HwlDbPath[MAX_PATH * 2] = { 0 };
+
+/*
+* HwlReleaseProviderContext
+*
+* Purpose:
+*
+* Release the provider once, no matter which thread gets there first.
+*
+*/
+static VOID HwlReleaseProviderContext()
+{
+    PKDU_CONTEXT Context = NULL;
+
+    if (g_CleanupLockReady) {
+        EnterCriticalSection(&g_CleanupLock);
+        Context = g_pProvContext;
+        g_pProvContext = NULL;
+        LeaveCriticalSection(&g_CleanupLock);
+    }
+    else {
+        Context = g_pProvContext;
+        g_pProvContext = NULL;
+    }
+
+    if (Context)
+        KDUProviderRelease(Context);
+}
+
+static BOOL WINAPI HwlConsoleCtrlHandler(
+    DWORD CtrlType)
+{
+    UNREFERENCED_PARAMETER(CtrlType);
+
+    HwlReleaseProviderContext();
+
+    return FALSE;
+}
+
+static LONG WINAPI HwlTopLevelExceptionFilter(
+    struct _EXCEPTION_POINTERS* ExceptionInfo)
+{
+    UNREFERENCED_PARAMETER(ExceptionInfo);
+
+    HwlReleaseProviderContext();
+
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+/*
+* HwlScrubEnvironment
+*
+* Purpose:
+*
+* Remove the control environment variables from the process environment block
+* after they have been consumed, so they are neither readable nor inherited.
+*
+*/
+static VOID HwlScrubEnvironment()
+{
+    SetEnvironmentVariableW(L"HWIDLOAD_PROVIDER", NULL);
+    SetEnvironmentVariableW(L"HWIDLOAD_SC", NULL);
+    SetEnvironmentVariableW(L"HWIDLOAD_DB", NULL);
+    SetEnvironmentVariableW(L"HWIDLOAD_VERBOSE", NULL);
+}
+
 #define HWIDLOAD_MAX_IMAGE_SIZE     (128 * 1024 * 1024)
 #define HWIDLOAD_MAX_SECTIONS       96
 
@@ -173,7 +247,16 @@ static BOOL HwlReadStdin(
 
             newCapacity = (capacity == 0) ? 0x100000 : capacity * 2;
             if (newCapacity > HWIDLOAD_MAX_IMAGE_SIZE)
+                newCapacity = HWIDLOAD_MAX_IMAGE_SIZE;
+
+            if (newCapacity <= length) {
+                //
+                // Input reached the supported maximum; keep the bytes we have
+                // instead of failing on the exact boundary.
+                //
+                bResult = (length != 0);
                 break;
+            }
 
             newBuffer = (PBYTE)supHeapAlloc(newCapacity);
             if (newBuffer == NULL)
@@ -263,6 +346,17 @@ static PVOID HwlMapImage(
 
     if (ntHeaders->FileHeader.NumberOfSections == 0 ||
         ntHeaders->FileHeader.NumberOfSections > HWIDLOAD_MAX_SECTIONS)
+    {
+        return NULL;
+    }
+
+    //
+    // The whole section table has to fit the input buffer: it is read below
+    // without any further bound check.
+    //
+    if ((ULONGLONG)dosHeader->e_lfanew + sizeof(IMAGE_NT_HEADERS) +
+        (ULONGLONG)ntHeaders->FileHeader.NumberOfSections * sizeof(IMAGE_SECTION_HEADER) >
+        (ULONGLONG)DataSize)
     {
         return NULL;
     }
@@ -406,6 +500,19 @@ static INT HwlMapDriver()
         }
     }
 
+    //
+    // Remember the external DB path before the environment is scrubbed; the
+    // file is removed on exit.
+    //
+    {
+        DWORD cchDbPath = GetEnvironmentVariableW(L"HWIDLOAD_DB",
+            g_HwlDbPath,
+            RTL_NUMBER_OF(g_HwlDbPath));
+
+        if (cchDbPath == 0 || cchDbPath >= RTL_NUMBER_OF(g_HwlDbPath))
+            g_HwlDbPath[0] = 0;
+    }
+
     providerId = HwlEnvUlong(L"HWIDLOAD_PROVIDER", KDU_PROVIDER_DEFAULT);
     shellVersion = HwlEnvUlong(L"HWIDLOAD_SC", KDU_SHELLCODE_V1);
 
@@ -422,6 +529,13 @@ static INT HwlMapDriver()
         HwlFreeImage(imageBase, imageSize);
         return 5;
     }
+
+    //
+    // Provider (and its driver DB) is loaded now, the environment variables are
+    // no longer needed.
+    //
+    g_pProvContext = provContext;
+    HwlScrubEnvironment();
 
     if (shellVersion == KDU_SHELLCODE_V3) {
 
@@ -447,7 +561,7 @@ static INT HwlMapDriver()
         bMapped = provContext->Provider->Callbacks.MapDriver(provContext, imageBase);
     }
     __finally {
-        KDUProviderRelease(provContext);
+        HwlReleaseProviderContext();
         HwlFreeImage(imageBase, imageSize);
     }
 
@@ -468,10 +582,16 @@ static INT HwlMapDriver()
 static VOID HwlReleaseNtoskrnl()
 {
     HMODULE hNtos;
+    NTSTATUS ntStatus;
 
     hNtos = GetModuleHandleW(L"ntoskrnl.exe");
-    if (hNtos)
-        LdrUnloadDll(hNtos);
+    if (hNtos) {
+        ntStatus = LdrUnloadDll(hNtos);
+        if (!NT_SUCCESS(ntStatus)) {
+            supPrintfEvent(kduEventWarning,
+                "[~] Cannot unmap ntoskrnl.exe copy, NTSTATUS (0x%lX)\r\n", (ULONG)ntStatus);
+        }
+    }
 }
 
 /*
@@ -482,9 +602,27 @@ static VOID HwlReleaseNtoskrnl()
 * Program entry point.
 *
 */
-int main()
+int main(
+    int argc,
+    char** argv)
 {
     INT retVal;
+
+    UNREFERENCED_PARAMETER(argv);
+
+    //
+    // This build is a stdin-only loader. Any command line argument means the
+    // caller expects the old KDU command set, which is not present here: fail
+    // fast instead of blocking on stdin with the output silenced.
+    //
+    if (argc > 1)
+        return 2;
+
+    InitializeCriticalSection(&g_CleanupLock);
+    g_CleanupLockReady = TRUE;
+
+    SetConsoleCtrlHandler(HwlConsoleCtrlHandler, TRUE);
+    SetUnhandledExceptionFilter(HwlTopLevelExceptionFilter);
 
     if (!HwlIsVerbose())
         HwlSilenceStdio();
@@ -495,23 +633,18 @@ int main()
         retVal = HwlMapDriver();
     }
     __except (EXCEPTION_EXECUTE_HANDLER) {
+        HwlReleaseProviderContext();
         retVal = -1;
     }
 
     KDUProviderUnloadDB();
     HwlReleaseNtoskrnl();
 
-    {
-        WCHAR szDbPath[MAX_PATH * 2];
-        DWORD cchDbPath;
+    if (g_HwlDbPath[0] != 0)
+        supSecurelyDeleteFile(g_HwlDbPath);
 
-        cchDbPath = GetEnvironmentVariableW(L"HWIDLOAD_DB",
-            szDbPath,
-            RTL_NUMBER_OF(szDbPath));
-
-        if (cchDbPath > 0 && cchDbPath < RTL_NUMBER_OF(szDbPath))
-            supSecurelyDeleteFile(szDbPath);
-    }
+    g_CleanupLockReady = FALSE;
+    DeleteCriticalSection(&g_CleanupLock);
 
     return retVal;
 }

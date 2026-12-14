@@ -529,6 +529,7 @@ BOOL ZdcStartVulnerableDriver(
 )
 {
     BOOL bLoaded = FALSE;
+    BOOL bCreatedNew = FALSE;
     NTSTATUS ntStatus;
     KDU_DB_ENTRY* provLoadData = Context->Provider->LoadData;
     LPWSTR lpDeviceName = provLoadData->DeviceName;
@@ -543,6 +544,7 @@ BOOL ZdcStartVulnerableDriver(
         supPrintfEvent(kduEventError,
             "[!] Vulnerable driver is already loaded\r\n");
 
+        Context->bLoadedByUs = FALSE;
         bLoaded = TRUE;
     }
     else {
@@ -557,13 +559,16 @@ BOOL ZdcStartVulnerableDriver(
             lpFullFileName,
             FALSE,
             NULL,
-            NULL);
+            NULL,
+            &bCreatedNew);
 
         if (NT_SUCCESS(ntStatus)) {
 
             supPrintfEvent(kduEventInformation,
                 "[+] Vulnerable driver \"%ws\" loaded\r\n", lpDriverName);
 
+            Context->bLoadedByUs = TRUE;
+            Context->bServiceKeyCreated = bCreatedNew;
             bLoaded = TRUE;
         }
         else {

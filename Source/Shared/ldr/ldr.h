@@ -20,7 +20,8 @@
 #pragma once
 
 LPVOID PELoaderLoadImage(
-    _In_ LPVOID Buffer,
+    _In_reads_bytes_(BufferSize) LPVOID Buffer,
+    _In_ ULONG BufferSize,
     _Out_opt_ PDWORD SizeOfImage);
 
 LPVOID PELoaderGetProcAddress(

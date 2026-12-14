@@ -172,7 +172,8 @@ NTSTATUS supLoadDriverEx(
     _In_ LPCWSTR DriverPath,
     _In_ BOOLEAN UnloadPreviousInstance,
     _In_opt_ pfnLoadDriverCallback Callback,
-    _In_opt_ PVOID CallbackParam);
+    _In_opt_ PVOID CallbackParam,
+    _Out_opt_ PBOOL CreatedNew);
 
 NTSTATUS supLoadDriver(
     _In_ LPCWSTR DriverName,

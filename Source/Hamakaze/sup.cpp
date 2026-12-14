@@ -824,13 +824,17 @@ NTSTATUS supRegWriteValueString(
 */
 NTSTATUS supxCreateDriverEntry(
     _In_opt_ LPCWSTR DriverPath,
-    _In_ LPCWSTR KeyName
+    _In_ LPCWSTR KeyName,
+    _Out_opt_ PBOOL CreatedNew
 )
 {
     NTSTATUS status = STATUS_UNSUCCESSFUL;
-    DWORD dwData, dwResult;
+    DWORD dwData, dwResult, dwDisposition = 0;
     HKEY keyHandle = NULL;
     UNICODE_STRING driverImagePath;
+
+    if (CreatedNew)
+        *CreatedNew = FALSE;
 
     RtlInitEmptyUnicodeString(&driverImagePath, NULL, 0);
 
@@ -852,11 +856,18 @@ NTSTATUS supxCreateDriverEntry(
         KEY_ALL_ACCESS,
         NULL,
         &keyHandle,
-        NULL))
+        &dwDisposition))
     {
         status = STATUS_ACCESS_DENIED;
         goto Cleanup;
     }
+
+    //
+    // Remember whether this call created the key: only such a key may be
+    // removed later, an existing key belongs to someone else.
+    //
+    if (CreatedNew)
+        *CreatedNew = (dwDisposition == REG_CREATED_NEW_KEY);
 
     dwResult = ERROR_SUCCESS;
 
@@ -908,6 +919,14 @@ NTSTATUS supxCreateDriverEntry(
 
     if (dwResult != ERROR_SUCCESS) {
         status = STATUS_ACCESS_DENIED;
+
+        //
+        // Do not leave a half-written key behind when this call created it.
+        //
+        if (CreatedNew && *CreatedNew) {
+            supRegDeleteKeyTree(HKEY_LOCAL_MACHINE, KeyName);
+            *CreatedNew = FALSE;
+        }
     }
     else
     {
@@ -939,14 +958,19 @@ NTSTATUS supLoadDriverEx(
     _In_ LPCWSTR DriverPath,
     _In_ BOOLEAN UnloadPreviousInstance,
     _In_opt_ pfnLoadDriverCallback Callback,
-    _In_opt_ PVOID CallbackParam
+    _In_opt_ PVOID CallbackParam,
+    _Out_opt_ PBOOL CreatedNew
 )
 {
     SIZE_T keyOffset;
     NTSTATUS status;
+    BOOL bCreatedNew = FALSE;
     UNICODE_STRING driverServiceName;
 
     WCHAR szBuffer[MAX_PATH + 1];
+
+    if (CreatedNew)
+        *CreatedNew = FALSE;
 
     if (DriverName == NULL)
         return STATUS_INVALID_PARAMETER_1;
@@ -966,17 +990,22 @@ NTSTATUS supLoadDriverEx(
     }
 
     status = supxCreateDriverEntry(DriverPath,
-        &szBuffer[keyOffset]);
+        &szBuffer[keyOffset],
+        &bCreatedNew);
 
     if (!NT_SUCCESS(status))
         return status;
+
+    if (CreatedNew)
+        *CreatedNew = bCreatedNew;
 
     RtlInitUnicodeString(&driverServiceName, szBuffer);
 
     if (Callback) {
         status = Callback(&driverServiceName, CallbackParam);
         if (!NT_SUCCESS(status)) {
-            supRegDeleteKeyTree(HKEY_LOCAL_MACHINE, &szBuffer[keyOffset]);
+            if (bCreatedNew)
+                supRegDeleteKeyTree(HKEY_LOCAL_MACHINE, &szBuffer[keyOffset]);
             return status;
         }
     }
@@ -999,9 +1028,16 @@ NTSTATUS supLoadDriverEx(
             status = STATUS_SUCCESS;
     }
 
-    // Cleanup stale registry entry when load ultimately fails.
+    //
+    // Cleanup stale registry entry when load ultimately fails. Only a key
+    // created by this call is removed; an existing key is not ours to drop.
+    //
     if (!NT_SUCCESS(status)) {
-        supRegDeleteKeyTree(HKEY_LOCAL_MACHINE, &szBuffer[keyOffset]);
+        if (bCreatedNew) {
+            supRegDeleteKeyTree(HKEY_LOCAL_MACHINE, &szBuffer[keyOffset]);
+            if (CreatedNew)
+                *CreatedNew = FALSE;
+        }
     }
 
     return status;
@@ -1028,6 +1064,7 @@ NTSTATUS supLoadDriver(
         DriverPath,
         UnloadPreviousInstance,
         NULL,
+        NULL,
         NULL);
 }
 
@@ -1049,9 +1086,14 @@ NTSTATUS supUnloadDriver(
 {
     NTSTATUS status;
     SIZE_T keyOffset;
+    HANDLE keyHandle = NULL;
+    OBJECT_ATTRIBUTES obja;
     UNICODE_STRING driverServiceName;
 
     WCHAR szBuffer[MAX_PATH + 1];
+
+    if (DriverName == NULL || DriverName[0] == 0)
+        return STATUS_INVALID_PARAMETER_1;
 
     RtlSecureZeroMemory(szBuffer, sizeof(szBuffer));
 
@@ -1065,13 +1107,19 @@ NTSTATUS supUnloadDriver(
 
     keyOffset = RTL_NUMBER_OF(NT_REG_PREP);
 
-    status = supxCreateDriverEntry(NULL,
-        &szBuffer[keyOffset]);
+    //
+    // Do not create the service key here: unloading a driver that has no
+    // service key must fail, not leave an empty key behind.
+    //
+    RtlInitUnicodeString(&driverServiceName, szBuffer);
+    InitializeObjectAttributes(&obja, &driverServiceName, OBJ_CASE_INSENSITIVE, NULL, NULL);
 
+    status = NtOpenKey(&keyHandle, KEY_QUERY_VALUE, &obja);
     if (!NT_SUCCESS(status))
         return status;
 
-    RtlInitUnicodeString(&driverServiceName, szBuffer);
+    NtClose(keyHandle);
+
     status = NtUnloadDriver(&driverServiceName);
 
     if (NT_SUCCESS(status)) {
@@ -2697,7 +2745,7 @@ BOOL supReplaceDllEntryPoint(
     if (NtHeaders) {
 
         DllVirtualSize = 0;
-        DllBase = PELoaderLoadImage(DllImage, &DllVirtualSize);
+        DllBase = PELoaderLoadImage(DllImage, SizeOfDllImage, &DllVirtualSize);
         if (DllBase) {
             //
             // Get the new entrypoint.

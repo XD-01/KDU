@@ -419,6 +419,84 @@ ULONG NTAPI DbgPrintTest(
 // In case if MSVC trashes shellcode use #pragma optimize("", off)
 //
 
+//
+// Malformed payload guards.
+//
+// The bootstrap is copied into the kernel as a single routine body
+// (ScSizeOfProc stops at the first ret), so every check below has to be
+// expanded inline. Calling a helper function from here is not possible.
+//
+#define SC_MAX_IMAGE_SIZE (256 * 1024 * 1024)
+
+#define SC_IMAGE_SIZE_VALID(cbImage, cbView, cbHeader) ( \
+    ((cbImage) >= sizeof(IMAGE_DOS_HEADER)) && \
+    ((cbView) > (ULONGLONG)(cbHeader)) && \
+    ((ULONGLONG)(cbImage) <= (ULONGLONG)(cbView) - (ULONGLONG)(cbHeader)) )
+
+#define SC_VALIDATE_IMAGE_HEADERS(img, cbImage, dosh, fileh, popth, isz, bValid) \
+    do { \
+        (bValid) = FALSE; \
+        if ((cbImage) < sizeof(IMAGE_DOS_HEADER)) break; \
+        (dosh) = (PIMAGE_DOS_HEADER)(img); \
+        if ((dosh)->e_magic != IMAGE_DOS_SIGNATURE) break; \
+        if ((ULONG)(dosh)->e_lfanew < (ULONG)sizeof(IMAGE_DOS_HEADER)) break; \
+        if ((ULONGLONG)(dosh)->e_lfanew > \
+            (ULONGLONG)(cbImage) - sizeof(DWORD) - sizeof(IMAGE_FILE_HEADER) - sizeof(IMAGE_OPTIONAL_HEADER)) break; \
+        (fileh) = (PIMAGE_FILE_HEADER)((PUCHAR)(img) + sizeof(DWORD) + (dosh)->e_lfanew); \
+        if ((fileh)->Machine != IMAGE_FILE_MACHINE_AMD64) break; \
+        (popth) = (PIMAGE_OPTIONAL_HEADER)((PUCHAR)(fileh) + sizeof(IMAGE_FILE_HEADER)); \
+        if ((popth)->Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) break; \
+        (isz) = (popth)->SizeOfImage; \
+        if ((isz) == 0) break; \
+        if ((isz) > SC_MAX_IMAGE_SIZE) break; \
+        if ((ULONGLONG)(isz) > (ULONGLONG)(cbImage)) break; \
+        if ((popth)->AddressOfEntryPoint == 0) break; \
+        if ((popth)->AddressOfEntryPoint >= (isz)) break; \
+        if ((popth)->SizeOfHeaders > (isz)) break; \
+        if ((popth)->NumberOfSections == 0) break; \
+        if ((popth)->NumberOfSections > 96) break; \
+        if ((ULONGLONG)(dosh)->e_lfanew + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) + \
+            (popth)->SizeOfOptionalHeader + \
+            (ULONGLONG)(popth)->NumberOfSections * sizeof(IMAGE_SECTION_HEADER) > \
+            (ULONGLONG)(cbImage)) break; \
+        (bValid) = TRUE; \
+    } while (0)
+
+#define SC_APPLY_RELOCATIONS(img, popth, cbImage, delta) \
+    do { \
+        ULONG scRelRva, scRelSize, scRelBase; \
+        PIMAGE_BASE_RELOCATION scRelEntry; \
+        LPWORD scRelChain; \
+        if ((popth)->NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_BASERELOC) { \
+            scRelRva = (popth)->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress; \
+            scRelSize = (popth)->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size; \
+            if (scRelRva && scRelSize && \
+                (ULONGLONG)scRelRva + (ULONGLONG)scRelSize <= (ULONGLONG)(cbImage)) { \
+                scRelEntry = (PIMAGE_BASE_RELOCATION)((ULONG_PTR)(img) + scRelRva); \
+                scRelBase = 0; \
+                while (scRelBase < scRelSize) { \
+                    if (scRelEntry->SizeOfBlock < sizeof(IMAGE_BASE_RELOCATION)) break; \
+                    if (scRelEntry->SizeOfBlock > scRelSize - scRelBase) break; \
+                    if (scRelEntry->VirtualAddress >= (cbImage)) break; \
+                    scRelChain = (LPWORD)((PUCHAR)scRelEntry + sizeof(IMAGE_BASE_RELOCATION)); \
+                    for (ULONG scRelOffset = sizeof(IMAGE_BASE_RELOCATION); \
+                        scRelOffset < scRelEntry->SizeOfBlock; \
+                        scRelOffset += sizeof(WORD), scRelChain++) \
+                    { \
+                        if (((*scRelChain) >> 12) == IMAGE_REL_BASED_DIR64) { \
+                            ULONG_PTR scPatch = (ULONG_PTR)scRelEntry->VirtualAddress + \
+                                ((*scRelChain) & 0x0FFF); \
+                            if (scPatch + sizeof(ULONG_PTR) <= (ULONGLONG)(cbImage)) \
+                                *(PULONG_PTR)((ULONG_PTR)(img) + scPatch) += (delta); \
+                        } \
+                    } \
+                    scRelBase += scRelEntry->SizeOfBlock; \
+                    scRelEntry = (PIMAGE_BASE_RELOCATION)((PUCHAR)scRelEntry + scRelEntry->SizeOfBlock); \
+                } \
+            } \
+        } \
+    } while (0)
+
 /*
 * ScLoaderRoutineV1
 *
@@ -435,7 +513,8 @@ VOID NTAPI ScLoaderRoutineV1(
 )
 {
     NTSTATUS                        status;
-    ULONG                           isz;
+    ULONG                           isz, imageSize;
+    BOOLEAN                         bImageValid;
     HANDLE                          hThread;
     OBJECT_ATTRIBUTES               obja;
     ULONG_PTR                       img, exbuffer;
@@ -443,11 +522,9 @@ VOID NTAPI ScLoaderRoutineV1(
     PIMAGE_DOS_HEADER               dosh;
     PIMAGE_FILE_HEADER              fileh;
     PIMAGE_OPTIONAL_HEADER          popth;
-    PIMAGE_BASE_RELOCATION          rel;
 
     DWORD_PTR                       delta;
-    LPWORD                          chain;
-    DWORD                           c, rsz, k, off;
+    DWORD                           rsz, k;
 
     PUCHAR                          ptr;
 
@@ -493,7 +570,22 @@ VOID NTAPI ScLoaderRoutineV1(
             k = ShellCode->Tag;
 
             PayloadHeader = (PAYLOAD_HEADER_V1*)pvSharedSection;
-            rsz = PayloadHeader->ImageSize;
+            imageSize = PayloadHeader->ImageSize;
+
+            //
+            // Validate the declared image length against the mapped section
+            // before the decode loop writes imageSize bytes into it.
+            //
+            if (!SC_IMAGE_SIZE_VALID(imageSize,
+                ShellCode->SectionViewSize,
+                sizeof(PAYLOAD_HEADER_V1)))
+            {
+                imageSize = 0;
+                status = STATUS_INVALID_IMAGE_FORMAT;
+                PayloadHeader->IoStatus.Status = status;
+            }
+
+            rsz = imageSize;
             ptr = (PUCHAR)pvSharedSection + sizeof(PAYLOAD_HEADER_V1);
 
             while (rsz--) {
@@ -503,18 +595,26 @@ VOID NTAPI ScLoaderRoutineV1(
             }
 
             img = (ULONG_PTR)pvSharedSection + sizeof(PAYLOAD_HEADER_V1);
-            dosh = (PIMAGE_DOS_HEADER)img;
-            fileh = (PIMAGE_FILE_HEADER)(img + sizeof(DWORD) + dosh->e_lfanew);
-            popth = (PIMAGE_OPTIONAL_HEADER)((PBYTE)fileh + sizeof(IMAGE_FILE_HEADER));
-            isz = popth->SizeOfImage;
+
+            //
+            // Validate PE headers before the image reaches the pool or the
+            // relocation loop. A malformed payload must be rejected here.
+            //
+            SC_VALIDATE_IMAGE_HEADERS(img, imageSize, dosh, fileh, popth, isz, bImageValid);
+            if (!bImageValid) {
+                PayloadHeader->IoStatus.Status = STATUS_INVALID_IMAGE_FORMAT;
+            }
 
             //
             // Allocate memory for mapped image.
             //
-            rawExAlloc = ShellCode->Import.ExAllocatePoolWithTag(
-                NonPagedPool,
-                isz + PAGE_SIZE,
-                ShellCode->Tag);
+            rawExAlloc = NULL;
+            if (bImageValid) {
+                rawExAlloc = ShellCode->Import.ExAllocatePoolWithTag(
+                    NonPagedPool,
+                    isz + PAGE_SIZE,
+                    ShellCode->Tag);
+            }
 
             if (rawExAlloc) {
 
@@ -524,23 +624,7 @@ VOID NTAPI ScLoaderRoutineV1(
                 //
                 // Relocate image.
                 //
-                if (popth->NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_BASERELOC) {
-                    off = popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress;
-                    rsz = popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size;
-                    if (off && rsz && off + rsz <= isz) {
-                        rel = (PIMAGE_BASE_RELOCATION)(img + off);
-                        c = 0;
-                        while (c < rsz) {
-                            chain = (LPWORD)((PUCHAR)rel + sizeof(IMAGE_BASE_RELOCATION));
-                            for (off = sizeof(IMAGE_BASE_RELOCATION); off < rel->SizeOfBlock; off += sizeof(WORD), chain++) {
-                                if ((*chain >> 12) == IMAGE_REL_BASED_DIR64)
-                                    *(PULONG_PTR)(img + rel->VirtualAddress + (*chain & 0x0FFF)) += delta;
-                            }
-                            c += rel->SizeOfBlock;
-                            rel = (PIMAGE_BASE_RELOCATION)((PUCHAR)rel + rel->SizeOfBlock);
-                        }
-                    }
-                }
+                SC_APPLY_RELOCATIONS(img, popth, isz, delta);
 
                 //
                 // Copy image to allocated buffer. We can't use any fancy memcpy stuff here.
@@ -617,7 +701,8 @@ NTSTATUS NTAPI ScDispatchRoutineV3(
     _In_ PSHELLCODE ShellCode)
 {
     NTSTATUS                        status;
-    ULONG                           isz;
+    ULONG                           isz, imageSize;
+    BOOLEAN                         bImageValid;
     ULONG_PTR                       img, exbuffer;
 
     PIO_STACK_LOCATION              StackLocation;
@@ -625,11 +710,9 @@ NTSTATUS NTAPI ScDispatchRoutineV3(
     PIMAGE_DOS_HEADER               dosh;
     PIMAGE_FILE_HEADER              fileh;
     PIMAGE_OPTIONAL_HEADER          popth;
-    PIMAGE_BASE_RELOCATION          rel;
 
     DWORD_PTR                       delta;
-    LPWORD                          chain;
-    DWORD                           c, rsz, k, off;
+    DWORD                           c, rsz, k;
 
     PUCHAR                          ptr;
 
@@ -690,7 +773,22 @@ NTSTATUS NTAPI ScDispatchRoutineV3(
                 k = ShellCode->Tag;
 
                 PayloadHeader = (PAYLOAD_HEADER_V3*)pvSharedSection;
-                rsz = PayloadHeader->ImageSize;
+                imageSize = PayloadHeader->ImageSize;
+
+                //
+                // Validate the declared image length against the mapped section
+                // before the decode loop writes imageSize bytes into it.
+                //
+                if (!SC_IMAGE_SIZE_VALID(imageSize,
+                    ShellCode->SectionViewSize,
+                    sizeof(PAYLOAD_HEADER_V3)))
+                {
+                    imageSize = 0;
+                    status = STATUS_INVALID_IMAGE_FORMAT;
+                    PayloadHeader->IoStatus.Status = status;
+                }
+
+                rsz = imageSize;
                 ptr = (PUCHAR)pvSharedSection + sizeof(PAYLOAD_HEADER_V3);
 
                 while (rsz--) {
@@ -700,18 +798,26 @@ NTSTATUS NTAPI ScDispatchRoutineV3(
                 }
 
                 img = (ULONG_PTR)pvSharedSection + sizeof(PAYLOAD_HEADER_V3);
-                dosh = (PIMAGE_DOS_HEADER)img;
-                fileh = (PIMAGE_FILE_HEADER)(img + sizeof(DWORD) + dosh->e_lfanew);
-                popth = (PIMAGE_OPTIONAL_HEADER)((PBYTE)fileh + sizeof(IMAGE_FILE_HEADER));
-                isz = popth->SizeOfImage;
+
+                //
+                // Validate PE headers before the image reaches the pool or the
+                // relocation loop. A malformed payload must be rejected here.
+                //
+                SC_VALIDATE_IMAGE_HEADERS(img, imageSize, dosh, fileh, popth, isz, bImageValid);
+                if (!bImageValid) {
+                    PayloadHeader->IoStatus.Status = STATUS_INVALID_IMAGE_FORMAT;
+                }
 
                 //
                 // Allocate memory for mapped image.
                 //
-                rawExAlloc = ShellCode->Import.ExAllocatePoolWithTag(
-                    NonPagedPool,
-                    isz + PAGE_SIZE,
-                    ShellCode->Tag);
+                rawExAlloc = NULL;
+                if (bImageValid) {
+                    rawExAlloc = ShellCode->Import.ExAllocatePoolWithTag(
+                        NonPagedPool,
+                        isz + PAGE_SIZE,
+                        ShellCode->Tag);
+                }
 
                 if (rawExAlloc) {
 
@@ -721,23 +827,7 @@ NTSTATUS NTAPI ScDispatchRoutineV3(
                     //
                     // Relocate image.
                     //
-                    if (popth->NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_BASERELOC) {
-                        off = popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress;
-                        rsz = popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size;
-                        if (off && rsz && off + rsz <= isz) {
-                            rel = (PIMAGE_BASE_RELOCATION)(img + off);
-                            c = 0;
-                            while (c < rsz) {
-                                chain = (LPWORD)((PUCHAR)rel + sizeof(IMAGE_BASE_RELOCATION));
-                                for (off = sizeof(IMAGE_BASE_RELOCATION); off < rel->SizeOfBlock; off += sizeof(WORD), chain++) {
-                                    if ((*chain >> 12) == IMAGE_REL_BASED_DIR64)
-                                        *(PULONG_PTR)(img + rel->VirtualAddress + (*chain & 0x0FFF)) += delta;
-                                }
-                                c += rel->SizeOfBlock;
-                                rel = (PIMAGE_BASE_RELOCATION)((PUCHAR)rel + rel->SizeOfBlock);
-                            }
-                        }
-                    }
+                    SC_APPLY_RELOCATIONS(img, popth, isz, delta);
 
                     //
                     // Copy image to allocated buffer. We can't use any fancy memcpy stuff here.
@@ -936,7 +1026,8 @@ NTSTATUS NTAPI ScDispatchRoutineV2(
     _In_ PSHELLCODE ShellCode)
 {
     NTSTATUS                        status;
-    ULONG                           isz;
+    ULONG                           isz, imageSize;
+    BOOLEAN                         bImageValid;
     ULONG_PTR                       img, exbuffer;
 
     PIO_STACK_LOCATION              StackLocation;
@@ -944,11 +1035,9 @@ NTSTATUS NTAPI ScDispatchRoutineV2(
     PIMAGE_DOS_HEADER               dosh;
     PIMAGE_FILE_HEADER              fileh;
     PIMAGE_OPTIONAL_HEADER          popth;
-    PIMAGE_BASE_RELOCATION          rel;
 
     DWORD_PTR                       delta;
-    LPWORD                          chain;
-    DWORD                           c, rsz, k, off;
+    DWORD                           rsz, k;
 
     PUCHAR                          ptr;
 
@@ -1005,7 +1094,22 @@ NTSTATUS NTAPI ScDispatchRoutineV2(
                 k = ShellCode->Tag;
 
                 PayloadHeader = (PAYLOAD_HEADER_V2*)pvSharedSection;
-                rsz = PayloadHeader->ImageSize;
+                imageSize = PayloadHeader->ImageSize;
+
+                //
+                // Validate the declared image length against the mapped section
+                // before the decode loop writes imageSize bytes into it.
+                //
+                if (!SC_IMAGE_SIZE_VALID(imageSize,
+                    ShellCode->SectionViewSize,
+                    sizeof(PAYLOAD_HEADER_V2)))
+                {
+                    imageSize = 0;
+                    status = STATUS_INVALID_IMAGE_FORMAT;
+                    PayloadHeader->IoStatus.Status = status;
+                }
+
+                rsz = imageSize;
                 ptr = (PUCHAR)pvSharedSection + sizeof(PAYLOAD_HEADER_V2);
 
                 while (rsz--) {
@@ -1015,18 +1119,26 @@ NTSTATUS NTAPI ScDispatchRoutineV2(
                 }
 
                 img = (ULONG_PTR)pvSharedSection + sizeof(PAYLOAD_HEADER_V2);
-                dosh = (PIMAGE_DOS_HEADER)img;
-                fileh = (PIMAGE_FILE_HEADER)(img + sizeof(DWORD) + dosh->e_lfanew);
-                popth = (PIMAGE_OPTIONAL_HEADER)((PBYTE)fileh + sizeof(IMAGE_FILE_HEADER));
-                isz = popth->SizeOfImage;
+
+                //
+                // Validate PE headers before the image reaches the pool or the
+                // relocation loop. A malformed payload must be rejected here.
+                //
+                SC_VALIDATE_IMAGE_HEADERS(img, imageSize, dosh, fileh, popth, isz, bImageValid);
+                if (!bImageValid) {
+                    PayloadHeader->IoStatus.Status = STATUS_INVALID_IMAGE_FORMAT;
+                }
 
                 //
                 // Allocate memory for mapped image.
                 //
-                rawExAlloc = ShellCode->Import.ExAllocatePoolWithTag(
-                    NonPagedPool,
-                    isz + PAGE_SIZE,
-                    ShellCode->Tag);
+                rawExAlloc = NULL;
+                if (bImageValid) {
+                    rawExAlloc = ShellCode->Import.ExAllocatePoolWithTag(
+                        NonPagedPool,
+                        isz + PAGE_SIZE,
+                        ShellCode->Tag);
+                }
 
                 if (rawExAlloc) {
 
@@ -1036,23 +1148,7 @@ NTSTATUS NTAPI ScDispatchRoutineV2(
                     //
                     // Relocate image.
                     //
-                    if (popth->NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_BASERELOC) {
-                        off = popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress;
-                        rsz = popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size;
-                        if (off && rsz && off + rsz <= isz) {
-                            rel = (PIMAGE_BASE_RELOCATION)(img + off);
-                            c = 0;
-                            while (c < rsz) {
-                                chain = (LPWORD)((PUCHAR)rel + sizeof(IMAGE_BASE_RELOCATION));
-                                for (off = sizeof(IMAGE_BASE_RELOCATION); off < rel->SizeOfBlock; off += sizeof(WORD), chain++) {
-                                    if ((*chain >> 12) == IMAGE_REL_BASED_DIR64)
-                                        *(PULONG_PTR)(img + rel->VirtualAddress + (*chain & 0x0FFF)) += delta;
-                                }
-                                c += rel->SizeOfBlock;
-                                rel = (PIMAGE_BASE_RELOCATION)((PUCHAR)rel + rel->SizeOfBlock);
-                            }
-                        }
-                    }
+                    SC_APPLY_RELOCATIONS(img, popth, isz, delta);
 
 
                     //
@@ -1132,7 +1228,8 @@ NTSTATUS NTAPI ScDispatchRoutineV1(
     _In_ PSHELLCODE ShellCode)
 {
     NTSTATUS                        status;
-    ULONG                           isz;
+    ULONG                           isz, imageSize;
+    BOOLEAN                         bImageValid;
     HANDLE                          hThread;
     OBJECT_ATTRIBUTES               obja;
     ULONG_PTR                       img, exbuffer;
@@ -1142,11 +1239,9 @@ NTSTATUS NTAPI ScDispatchRoutineV1(
     PIMAGE_DOS_HEADER               dosh;
     PIMAGE_FILE_HEADER              fileh;
     PIMAGE_OPTIONAL_HEADER          popth;
-    PIMAGE_BASE_RELOCATION          rel;
 
     DWORD_PTR                       delta;
-    LPWORD                          chain;
-    DWORD                           c, rsz, k, off;
+    DWORD                           rsz, k;
 
     PUCHAR                          ptr;
 
@@ -1201,7 +1296,22 @@ NTSTATUS NTAPI ScDispatchRoutineV1(
                 k = ShellCode->Tag;
 
                 PayloadHeader = (PAYLOAD_HEADER_V1*)pvSharedSection;
-                rsz = PayloadHeader->ImageSize;
+                imageSize = PayloadHeader->ImageSize;
+
+                //
+                // Validate the declared image length against the mapped section
+                // before the decode loop writes imageSize bytes into it.
+                //
+                if (!SC_IMAGE_SIZE_VALID(imageSize,
+                    ShellCode->SectionViewSize,
+                    sizeof(PAYLOAD_HEADER_V1)))
+                {
+                    imageSize = 0;
+                    status = STATUS_INVALID_IMAGE_FORMAT;
+                    PayloadHeader->IoStatus.Status = status;
+                }
+
+                rsz = imageSize;
                 ptr = (PUCHAR)pvSharedSection + sizeof(PAYLOAD_HEADER_V1);
 
                 while (rsz--) {
@@ -1211,18 +1321,26 @@ NTSTATUS NTAPI ScDispatchRoutineV1(
                 }
 
                 img = (ULONG_PTR)pvSharedSection + sizeof(PAYLOAD_HEADER_V1);
-                dosh = (PIMAGE_DOS_HEADER)img;
-                fileh = (PIMAGE_FILE_HEADER)(img + sizeof(DWORD) + dosh->e_lfanew);
-                popth = (PIMAGE_OPTIONAL_HEADER)((PBYTE)fileh + sizeof(IMAGE_FILE_HEADER));
-                isz = popth->SizeOfImage;
+
+                //
+                // Validate PE headers before the image reaches the pool or the
+                // relocation loop. A malformed payload must be rejected here.
+                //
+                SC_VALIDATE_IMAGE_HEADERS(img, imageSize, dosh, fileh, popth, isz, bImageValid);
+                if (!bImageValid) {
+                    PayloadHeader->IoStatus.Status = STATUS_INVALID_IMAGE_FORMAT;
+                }
 
                 //
                 // Allocate memory for mapped image.
                 //
-                rawExAlloc = ShellCode->Import.ExAllocatePoolWithTag(
-                    NonPagedPool,
-                    isz + PAGE_SIZE,
-                    ShellCode->Tag);
+                rawExAlloc = NULL;
+                if (bImageValid) {
+                    rawExAlloc = ShellCode->Import.ExAllocatePoolWithTag(
+                        NonPagedPool,
+                        isz + PAGE_SIZE,
+                        ShellCode->Tag);
+                }
 
                 if (rawExAlloc) {
 
@@ -1232,23 +1350,7 @@ NTSTATUS NTAPI ScDispatchRoutineV1(
                     //
                     // Relocate image.
                     //
-                    if (popth->NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_BASERELOC) {
-                        off = popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress;
-                        rsz = popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size;
-                        if (off && rsz && off + rsz <= isz) {
-                            rel = (PIMAGE_BASE_RELOCATION)(img + off);
-                            c = 0;
-                            while (c < rsz) {
-                                chain = (LPWORD)((PUCHAR)rel + sizeof(IMAGE_BASE_RELOCATION));
-                                for (off = sizeof(IMAGE_BASE_RELOCATION); off < rel->SizeOfBlock; off += sizeof(WORD), chain++) {
-                                    if ((*chain >> 12) == IMAGE_REL_BASED_DIR64)
-                                        *(PULONG_PTR)(img + rel->VirtualAddress + (*chain & 0x0FFF)) += delta;
-                                }
-                                c += rel->SizeOfBlock;
-                                rel = (PIMAGE_BASE_RELOCATION)((PUCHAR)rel + rel->SizeOfBlock);
-                            }
-                        }
-                    }
+                    SC_APPLY_RELOCATIONS(img, popth, isz, delta);
 
                     //
                     // Copy image to allocated buffer. We can't use any fancy memcpy stuff here.

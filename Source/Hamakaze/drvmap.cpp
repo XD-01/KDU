@@ -570,6 +570,26 @@ BOOL WINAPI KDUPagePatchCallback(
     BYTE buffer[PAGE_SIZE];
 
     //
+    // A zero signature length makes RtlCompareMemory compare nothing and match
+    // every physical page, which would overwrite all of physical memory.
+    //
+    if (dispatchSignature == NULL ||
+        signatureSize == 0 ||
+        signatureSize > PAGE_SIZE)
+    {
+        return FALSE;
+    }
+
+    if (ReadPhysicalMemory == NULL || WritePhysicalMemory == NULL)
+        return FALSE;
+
+    if (Params->pvPayload == NULL || Params->cbPayload == 0)
+        return FALSE;
+
+    if (dispatchPageOffset >= PAGE_SIZE)
+        return FALSE;
+
+    //
     // Signature must fit inside the page buffer.
     //
     if ((SIZE_T)dispatchPageOffset + signatureSize > PAGE_SIZE)
@@ -734,6 +754,15 @@ BOOL KDUpMapDriverPhysicalTranslate(
 
     provReadKernelVM ReadKernelVM = prov->Callbacks.ReadKernelVM;
     provWriteKernelVM WriteKernelVM = prov->Callbacks.WriteKernelVM;
+
+    //
+    // Without both primitives the victim cannot be patched safely.
+    //
+    if (ReadKernelVM == NULL || WriteKernelVM == NULL) {
+        supPrintfEvent(kduEventError,
+            "[!] Provider does not expose kernel VM read/write callbacks, abort\r\n");
+        return FALSE;
+    }
 
     ULONG_PTR stagerAddress = TargetAddress;
     BOOL entryIsJmp = FALSE;
@@ -1027,6 +1056,15 @@ BOOL KDUpMapDriverDirectVM(
     provWriteKernelVM WriteKernelVM = prov->Callbacks.WriteKernelVM;
 
     //
+    // Without both primitives the victim cannot be patched safely.
+    //
+    if (ReadKernelVM == NULL || WriteKernelVM == NULL) {
+        supPrintfEvent(kduEventError,
+            "[!] Provider does not expose kernel VM read/write callbacks, abort\r\n");
+        return FALSE;
+    }
+
+    //
     // Archive exactly what will be overwritten:
     //   cave mode   -> 5 entry bytes + ScSize cave bytes
     //   legacy mode -> ScSize entry bytes
@@ -1245,6 +1283,7 @@ BOOL KDUMapDriver(
             &viLoadParams))
         {
             printf_s("[+] Successfully loaded victim driver\r\n");
+            Context->bVictimLoaded = TRUE;
         }
         else {
             supShowWin32Error("[!] Cannot load victim target", GetLastError());
@@ -1291,7 +1330,10 @@ BOOL KDUMapDriver(
                 printf_s("[+] Victim layout: base 0x%llX size 0x%lX, dispatch offset 0x%lX\r\n",
                     vdi.LoadedImageBase, vdi.ImageSize, dispatchOffset);
 
-                if (vdi.ImageSize == 0 || (ULONGLONG)dispatchOffset + 5 > vdi.ImageSize) {
+                if (vdi.ImageSize == 0 ||
+                    dispatchOffset == 0 ||
+                    (ULONGLONG)dispatchOffset + 5 > vdi.ImageSize)
+                {
                     supPrintfEvent(kduEventError,
                         "[!] Dispatch offset 0x%lX outside victim image (size 0x%lX), abort\r\n",
                         dispatchOffset, vdi.ImageSize);
@@ -1359,6 +1401,22 @@ BOOL KDUMapDriver(
             // 1. Physical memory mapping via MmMapIoSpace(Ex)
             //
             RtlSecureZeroMemory(&enumParams, sizeof(enumParams));
+
+            //
+            // Refuse to enter the physical brute force path without a usable
+            // signature: a zero length would match every page.
+            //
+            if (Context->Victim == NULL ||
+                Context->Victim->Data.DispatchSignature == NULL ||
+                Context->Victim->Data.DispatchSignatureLength == 0 ||
+                Context->Victim->Data.DispatchSignatureLength > PAGE_SIZE ||
+                Context->Provider->Callbacks.ReadPhysicalMemory == NULL ||
+                Context->Provider->Callbacks.WritePhysicalMemory == NULL)
+            {
+                supPrintfEvent(kduEventError,
+                    "[!] Invalid victim dispatch signature or physical memory callbacks, abort\r\n");
+                break;
+            }
 
             enumParams.DeviceHandle = Context->DeviceHandle;
             enumParams.ReadPhysicalMemory = Context->Provider->Callbacks.ReadPhysicalMemory;
@@ -1453,12 +1511,9 @@ BOOL KDUMapDriver(
     } while (FALSE);
 
     //
-    // Cleanup.
+    // Cleanup. The victim driver is released by KDUProviderRelease so that a
+    // failure escaping this routine still unloads it.
     //
-    if (VpRelease(victimProv, NULL)) {
-        printf_s("[+] Victim released\r\n");
-    }
-
     if (pvShellCode)
         ScFree(pvShellCode, ScSizeOf(Context->ShellVersion, NULL));
 

@@ -36,6 +36,9 @@ DWORD align_le(
     DWORD align
 )
 {
+    if (align == 0)
+        return p;
+
     if ((p % align) == 0)
         return p;
 
@@ -43,7 +46,8 @@ DWORD align_le(
 }
 
 LPVOID PELoaderLoadImage(
-    _In_ LPVOID Buffer,
+    _In_reads_bytes_(BufferSize) LPVOID Buffer,
+    _In_ ULONG BufferSize,
     _Out_opt_ PDWORD SizeOfImage
 )
 {
@@ -60,7 +64,7 @@ LPVOID PELoaderLoadImage(
     PIMAGE_NT_HEADERS nth = NULL;
 
     do {
-        if (Buffer == NULL) {
+        if (Buffer == NULL || BufferSize < sizeof(IMAGE_DOS_HEADER)) {
             SetLastError(ERROR_INVALID_PARAMETER);
             break;
         }
@@ -76,6 +80,17 @@ LPVOID PELoaderLoadImage(
 
         if (dosh->e_lfanew < sizeof(IMAGE_DOS_HEADER) || dosh->e_lfanew > 0xFFFFF) {
             SetLastError(ERROR_INVALID_EXE_SIGNATURE);
+            break;
+        }
+
+        //
+        // The NT headers must fit the caller supplied buffer.
+        //
+        if ((ULONGLONG)dosh->e_lfanew + sizeof(DWORD) +
+            sizeof(IMAGE_FILE_HEADER) + sizeof(IMAGE_OPTIONAL_HEADER32) >
+            (ULONGLONG)BufferSize)
+        {
+            SetLastError(ERROR_BAD_EXE_FORMAT);
             break;
         }
 
@@ -100,6 +115,21 @@ LPVOID PELoaderLoadImage(
             break;
         }
 
+        //
+        // Section table must be inside the buffer as well.
+        //
+        if ((ULONGLONG)((PBYTE)fileh + sizeof(IMAGE_FILE_HEADER) + optHeaderSize - (PBYTE)Buffer) +
+            (ULONGLONG)fileh->NumberOfSections * sizeof(IMAGE_SECTION_HEADER) > (ULONGLONG)BufferSize)
+        {
+            SetLastError(ERROR_BAD_EXE_FORMAT);
+            break;
+        }
+
+        if (popth->SizeOfImage == 0 || popth->SizeOfHeaders > BufferSize) {
+            SetLastError(ERROR_BAD_EXE_FORMAT);
+            break;
+        }
+
         if (SizeOfImage) *SizeOfImage = popth->SizeOfImage;
 
         // render image
@@ -119,11 +149,37 @@ LPVOID PELoaderLoadImage(
 
         sections = (PIMAGE_SECTION_HEADER)((PBYTE)fileh + sizeof(IMAGE_FILE_HEADER) + fileh->SizeOfOptionalHeader);
         for (c = 0; c < fileh->NumberOfSections; c++) {
-            if ((sections[c].SizeOfRawData > 0) && (sections[c].PointerToRawData > 0)) {
-                memcpy((PBYTE)exeBuffer + sections[c].VirtualAddress,
-                    (PBYTE)Buffer + align_le(sections[c].PointerToRawData, popth->FileAlignment),
-                    align_gt(sections[c].SizeOfRawData, popth->FileAlignment));
+
+            ULONG virtualAddress = sections[c].VirtualAddress;
+            ULONG rawSize = sections[c].SizeOfRawData;
+            ULONG rawOffset;
+
+            if (rawSize == 0 || sections[c].PointerToRawData == 0)
+                continue;
+
+            rawOffset = align_le(sections[c].PointerToRawData, popth->FileAlignment);
+            rawSize = align_gt(rawSize, popth->FileAlignment);
+
+            //
+            // Both the destination range and the source range must be valid.
+            //
+            if (virtualAddress >= popth->SizeOfImage ||
+                rawSize > popth->SizeOfImage - virtualAddress)
+            {
+                SetLastError(ERROR_BAD_EXE_FORMAT);
+                goto Failure;
             }
+
+            if (rawOffset > BufferSize ||
+                rawSize > BufferSize - rawOffset)
+            {
+                SetLastError(ERROR_BAD_EXE_FORMAT);
+                goto Failure;
+            }
+
+            memcpy((PBYTE)exeBuffer + virtualAddress,
+                (PBYTE)Buffer + rawOffset,
+                rawSize);
         }
 
         // reloc image
@@ -134,23 +190,45 @@ LPVOID PELoaderLoadImage(
         if (popth->NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_BASERELOC)
             if (popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress != 0)
             {
-                rel = (PIMAGE_BASE_RELOCATION)((PBYTE)exeBuffer + popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress);
-                rsz = popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size;
+                DWORD relocRva = popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress;
+                DWORD relocSize = popth->DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size;
+
+                if (relocRva >= popth->SizeOfImage ||
+                    relocSize > popth->SizeOfImage - relocRva)
+                {
+                    SetLastError(ERROR_BAD_EXE_FORMAT);
+                    goto Failure;
+                }
+
+                rel = (PIMAGE_BASE_RELOCATION)((PBYTE)exeBuffer + relocRva);
+                rsz = relocSize;
                 delta = (DWORD_PTR)exeBuffer - popth->ImageBase;
 
                 c = 0;
                 while (c < rsz) {
+
+                    if (rel->SizeOfBlock < sizeof(IMAGE_BASE_RELOCATION) ||
+                        rel->SizeOfBlock > rsz - c ||
+                        rel->VirtualAddress >= popth->SizeOfImage)
+                    {
+                        break;
+                    }
+
                     p = sizeof(IMAGE_BASE_RELOCATION);
                     chains = (LPWORD)((PBYTE)rel + p);
 
                     while (p < rel->SizeOfBlock) {
 
+                        ULONG_PTR patchOffset = (ULONG_PTR)rel->VirtualAddress + ((*chains) & 0x0fff);
+
                         switch (*chains >> 12) {
                         case IMAGE_REL_BASED_HIGHLOW:
-                            *(LPDWORD)((ULONG_PTR)exeBuffer + rel->VirtualAddress + (*chains & 0x0fff)) += (DWORD)delta;
+                            if (patchOffset + sizeof(DWORD) <= popth->SizeOfImage)
+                                *(LPDWORD)((ULONG_PTR)exeBuffer + patchOffset) += (DWORD)delta;
                             break;
                         case IMAGE_REL_BASED_DIR64:
-                            *(PULONGLONG)((ULONG_PTR)exeBuffer + rel->VirtualAddress + (*chains & 0x0fff)) += delta;
+                            if (patchOffset + sizeof(ULONGLONG) <= popth->SizeOfImage)
+                                *(PULONGLONG)((ULONG_PTR)exeBuffer + patchOffset) += delta;
                             break;
                         }
 
@@ -167,6 +245,14 @@ LPVOID PELoaderLoadImage(
 
     } while (FALSE);
 
+Failure:
+    if (exeBuffer) {
+        VirtualFree(exeBuffer, 0, MEM_RELEASE);
+        exeBuffer = NULL;
+    }
+
+    if (SizeOfImage) *SizeOfImage = 0;
+
     return NULL;
 }
 
@@ -182,7 +268,7 @@ LPVOID PELoaderGetProcAddress(
     PUSHORT NameOrdinalTableBase;
     PCHAR CurrentName;
     ULONG High, Low, Middle = 0;
-    ULONG ExportDirRVA, ExportDirSize;
+    ULONG ExportDirRVA, ExportDirSize, ImageSize;
     ULONG FunctionRVA;
 
     union {
@@ -205,36 +291,78 @@ LPVOID PELoaderGetProcAddress(
     if (NtHeaders.nt->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64) {
         ExportDirRVA = NtHeaders.nt64->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress;
         ExportDirSize = NtHeaders.nt64->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].Size;
+        ImageSize = NtHeaders.nt64->OptionalHeader.SizeOfImage;
     }
     else if (NtHeaders.nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386) {
         ExportDirRVA = NtHeaders.nt32->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress;
         ExportDirSize = NtHeaders.nt32->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].Size;
+        ImageSize = NtHeaders.nt32->OptionalHeader.SizeOfImage;
     }
     else {
         SetLastError(ERROR_EXE_MACHINE_TYPE_MISMATCH);
         return NULL;
     }
 
-    if (ExportDirRVA == 0 || ExportDirSize == 0) {
+    if (ExportDirRVA == 0 || ExportDirSize == 0 || ImageSize == 0) {
         SetLastError(ERROR_PROC_NOT_FOUND);
+        return NULL;
+    }
+
+    //
+    // The export directory and every table it references must stay inside the
+    // image. Otherwise a crafted image returns pointers outside of it.
+    //
+    if (ExportDirRVA >= ImageSize ||
+        ExportDirSize > ImageSize - ExportDirRVA ||
+        ExportDirSize < sizeof(IMAGE_EXPORT_DIRECTORY))
+    {
+        SetLastError(ERROR_BAD_EXE_FORMAT);
         return NULL;
     }
 
     ExportDirectory = (PIMAGE_EXPORT_DIRECTORY)RtlOffsetToPointer((ULONG_PTR)ImageBase, ExportDirRVA);
-    NameTableBase = (PULONG)RtlOffsetToPointer(ImageBase, (ULONG)ExportDirectory->AddressOfNames);
-    NameOrdinalTableBase = (PUSHORT)RtlOffsetToPointer(ImageBase, (ULONG)ExportDirectory->AddressOfNameOrdinals);
-    FunctionTableBase = (PULONG)((ULONG_PTR)ImageBase + ExportDirectory->AddressOfFunctions);
 
-    if (ExportDirectory->NumberOfNames == 0) {
+    if (ExportDirectory->AddressOfNames >= ImageSize ||
+        ExportDirectory->AddressOfNameOrdinals >= ImageSize ||
+        ExportDirectory->AddressOfFunctions >= ImageSize)
+    {
+        SetLastError(ERROR_BAD_EXE_FORMAT);
+        return NULL;
+    }
+
+    if (ExportDirectory->NumberOfNames == 0 ||
+        ExportDirectory->NumberOfFunctions == 0)
+    {
         SetLastError(ERROR_PROC_NOT_FOUND);
         return NULL;
     }
+
+    if ((ULONGLONG)ExportDirectory->AddressOfNames +
+            (ULONGLONG)ExportDirectory->NumberOfNames * sizeof(ULONG) > (ULONGLONG)ImageSize ||
+        (ULONGLONG)ExportDirectory->AddressOfNameOrdinals +
+            (ULONGLONG)ExportDirectory->NumberOfNames * sizeof(USHORT) > (ULONGLONG)ImageSize ||
+        (ULONGLONG)ExportDirectory->AddressOfFunctions +
+            (ULONGLONG)ExportDirectory->NumberOfFunctions * sizeof(ULONG) > (ULONGLONG)ImageSize)
+    {
+        SetLastError(ERROR_BAD_EXE_FORMAT);
+        return NULL;
+    }
+
+    NameTableBase = (PULONG)RtlOffsetToPointer(ImageBase, (ULONG)ExportDirectory->AddressOfNames);
+    NameOrdinalTableBase = (PUSHORT)RtlOffsetToPointer(ImageBase, (ULONG)ExportDirectory->AddressOfNameOrdinals);
+    FunctionTableBase = (PULONG)((ULONG_PTR)ImageBase + ExportDirectory->AddressOfFunctions);
 
     Low = 0;
     High = ExportDirectory->NumberOfNames - 1;
 
     while (Low <= High) {
         Middle = Low + (High - Low) / 2;
+
+        if (NameTableBase[Middle] >= ImageSize) {
+            SetLastError(ERROR_BAD_EXE_FORMAT);
+            return NULL;
+        }
+
         CurrentName = (PCHAR)RtlOffsetToPointer((ULONG_PTR)ImageBase, NameTableBase[Middle]);
         Result = _strcmp_a(RoutineName, CurrentName);
         if (Result == 0) {
@@ -244,7 +372,7 @@ LPVOID PELoaderGetProcAddress(
                 return NULL;
             }
             FunctionRVA = FunctionTableBase[OrdinalIndex];
-            if (FunctionRVA == 0) {
+            if (FunctionRVA == 0 || FunctionRVA >= ImageSize) {
                 SetLastError(ERROR_PROC_NOT_FOUND);
                 return NULL;
             }
