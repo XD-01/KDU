@@ -58,7 +58,7 @@ ZmShellDSEFix PROC
     mov rcx, 01122334455667788h
     mov rdx, 08877665544332211h
     xor rcx, rdx
-    mov qword ptr[rax], rcx
+    mov dword ptr[rax], ecx
     ret
 ZmShellDSEFix ENDP
 
@@ -69,7 +69,7 @@ ZmShellDSEFixEnd ENDP
 BaseShellDSEFix PROC
     mov rax, 01122334455667788h ;Address
     mov rcx, 08877665544332211h ;Value
-    mov qword ptr[rax], rcx
+    mov dword ptr[rax], ecx
     ret
 BaseShellDSEFix ENDP
 

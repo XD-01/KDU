@@ -474,3 +474,66 @@ BaseShellDSEFix PROC
 6. **KDU-SEC-06** 用户态痕迹收敛（P1-9、P1-10、P2-8）。
 7. **KDU-SEC-07** DSE 4 字节写与模板统一（P1-1、P3-7）。
 8. **KDU-SEC-08** 输入校验与 ps/pagewalk 版本健壮性（P1-4、P2-2、P2-3、P2-4）。
+
+---
+
+## 11. 修复记录（2026-12-14 第一轮）
+
+本轮只改内核侧文件及其直接依赖的头文件/汇编，用户态加载路径（`kduprov.cpp`、`victim.cpp`、`main.cpp`、`sup.cpp`、`ps.cpp`、`idrv/*`、`tests/*`）未改动。
+
+### 11.1 改动文件
+
+| 文件 | 改动摘要 |
+|---|---|
+| `shellcode.cpp` | P0-1 四个 stager 内联边界校验；P0-3 StageState 三态；P1-8 去 `OBJ_PERMANENT`；P1-11 `RtlLookupFunctionEntry`；P2-6 失败路径回收镜像；P2-7 用户态缓冲改 RW |
+| `shellcode.h` | `PAYLOAD_HEADER_V1/V2/V3` 增加版本无关偏移的 `StageState`；定义 `KDU_STAGE_INIT/RUNNING/DONE` |
+| `drvmap.cpp` | P0-2 物理写归档/校验/回滚；P0-3 超时按 StageState 决策；P0-4 Debug 阻断；P1-2 成功后回滚；P1-10 无名 section + 提前卸载 ntoskrnl；P3-2 跨页 jmp 保护；P3-4 改用 `DispatchRva` |
+| `drvmap.h` | `KDUShowPayloadResult` 返回 payload NTSTATUS；新增归档/回滚/StageState 助手声明 |
+| `dsefix.cpp` | P1-1 4 字节写；P2-10 初始化 + 写/读回校验 + 回滚；P2-15 `SizeOfImage` 下溢 |
+| `kduprov.h` | 新增 `KDU_PATCH_RECORD`、归档字段、`KDU_PATCH_MAX_PAGES`；拆开 `ArbitraryData`/`DispatchRva` 联合体 |
+| `shellmasm.asm` | `BaseShellDSEFix`/`ZmShellDSEFix` 的存储指令改为 `mov dword ptr[rax], ecx` |
+
+### 11.2 问题编号对应
+
+- **P0-1**：`SC_VALIDATE_VIEW` / `SC_VALIDATE_PE_HEADERS` / `SC_RELOCATE_IMAGE` 三个宏展开进 V1/V2/V3/V4。校验视图大小、`ImageSize`、DOS/NT 签名、`e_lfanew`、`Magic`、`SizeOfImage == ImageSize`、入口 RVA、重定位目录与每个 `SizeOfBlock`/entry；分配改为 64 位 `(SIZE_T)isz + PAGE_SIZE`。失败置 `STATUS_INVALID_PARAMETER` 并走唯一 `ScBail` 出口，不新增提前 `ret`。`KDUShowPayloadResult` 返回该状态，映射入口据此把 `bSuccess` 置 FALSE。
+- **P0-2**：`KDU_PHYSMEM_ENUM_PARAMS` 增加堆归档（最多 8 条、每条整页或定长），`KDUPagePatchCallback` 写前归档、写后读回校验、失败/超页数（>4）即停；新增 `KDURollbackPhysPatches`，brute-force 失败与成功后均回滚；`KDUControlDSE2` 先 `RtlSecureZeroMemory`，判据改为“已改页数>0 且写校验通过 且延时读回 `g_CiOptions==DSEValue`”，最后回滚 victim 页。
+- **P0-3**：stager 入口写 `RUNNING`、统一出口写 `DONE`；用户态新增 `KDUReadPayloadStageState`。超时仅在 `StageState==INIT` 或设备打开失败时回滚；`RUNNING`/设备已打开则保持补丁并报告。
+- **P0-4**：`KDUMapDriver` 在 `_DEBUG` 下直接拒绝；`ScAllocate` 超限在所有配置下失败，避免固定缓冲溢出。`KDUControlDSE2` 原有 Debug 阻断保留。
+- **P1-1**：汇编改为 4 字节存储，`dsefix.cpp` 同步改为 `*(PULONG)&shellBuffer[0xC]`，最小尺寸断言 16。`DbkControlDSE` 的 8 字节写落在 `mov rcx,imm64` 的 8 字节立即数区间内，仍兼容。
+- **P1-2**：DirectVM / PhysicalTranslate / brute-force 在事件触发且 `StageState==DONE` 后 `Sleep(250)` 再恢复原始字节（先 entry jmp，后 stager 区）。
+- **P1-8**：V3 去掉 `OBJ_PERMANENT`，成功后 `ObMakeTemporaryObject`（保留一次引用以维持驱动加载）。注册表真实键与 `objectSize` 未改，见 11.4。
+- **P1-10**：section 改为无名（`NtCreateSection` 传 `NULL` 对象属性），删除 SD/UUID；`KDUSetupShellCode` 在导入解析完成后立即 `LdrUnloadDll(ntoskrnl)` 并清空 `NtOsMappedBase`。用户态缓冲改 `PAGE_READWRITE`（仅 Debug 自测用 RWX）。
+- **P1-11**：`ScSizeOfProc` 优先 `RtlLookupFunctionEntry`，并要求范围以 `0xC3` 结束，否则回退原扫描 + 最小尺寸 sanity。
+- **P2-6**（部分）：V1/V2/V3/V4 在“线程未创建 / work item 未入队 / 驱动对象未建立或 DriverEntry 失败 / 引用失败”时回收映射镜像。`FUNC_TABLE` 新增 `ExFreePoolWithTag`。
+- **P2-7**：用户态 shellcode 缓冲 Release 下为 RW。
+- **P2-10 / P2-15**：见 P0-2 与 11.2 dsefix 条目；`KDUQueryCiEnabled` 的 `SizeOfImage` 下溢与扫描边界已修。
+- **P3-2**：cross-page 回调与 translate/DirectVM 路径在 `DispatchPageOffset + 5 > PAGE_SIZE` 时跳过/中止。
+- **P3-4**：`KDU_CONTEXT` 拆开联合体，drvmap 只读 `DispatchRva`，避免被 `ArbitraryData` 别名污染。
+
+### 11.3 必须在 VM 中验证的改动
+
+1. **P0-1**：用截断 PE、`e_lfanew` 越界、`SizeOfBlock=0`、超大 `SizeOfImage` 四类畸形输入，确认进程返回失败且不蓝屏；确认宏展开后 V1 stager 的 `ScSizeOfProc` 尺寸仍 `< BOOTSTRAPCODE_SIZE_V1`（建议在 Release 下打印 `procSize`）。
+2. **P0-1/P1-11**：确认 Release 下四个 stager 各只有一条 `ret`、`.pdata` 范围以 `ret` 结束、无热/冷分裂（反汇编核对 `ScDispatchRoutineV1/V2/V3`、`ScLoaderRoutineV1`）。
+3. **P0-2**：用 `PhysMemoryBruteForce` provider 制造写失败/校验失败/多页命中，确认归档回滚后 victim 页字节与写前一致；DSE2 在读回不匹配时返回失败。
+4. **P0-3/P1-2**：人为拉长 stager（慢盘/低内存）制造超时，确认不出现 0x50/0x1A/0x7E；正常路径确认 250ms 后 victim 恢复且映射驱动仍在运行。
+5. **P0-4**：Debug 构建映射必须被拒绝且不加载 provider。
+6. **P1-1**：DSE provider（base 与 zemana）改 `g_CiOptions` 后只写 4 字节；验证 `g_CiOptions+4` 未被清零；确认 `mov rcx,imm64` 的 8 字节写入路径（dbk）仍可执行。
+7. **P1-8**：V3 映射后 `\Driver` 对象可被清理（引用释放后消失），且 DriverEntry 仍能正常返回。
+8. **P1-10**：映射后 `lm`/`!for_each_module` 中不再出现 `ntoskrnl.exe`；进程模块枚举无异常。
+9. **P2-6/P2-7**：`!poolused` 在失败路径不再增长；用户态缓冲权限为 RW。
+10. **P2-10/P2-15**：DSE2 在 `ReadKernelVM` 缺失/读回失败时的行为；极小 `SizeOfImage` 输入不再下溢。
+
+### 11.4 未修 / 客户端侧缺口（需客户端工程师处理）
+
+1. **P0-4 完整闭环**：`kduprov.cpp` 的 `KDUProviderVerifyActionType` 在 `_DEBUG` 下仍 `return TRUE`，需同步加阻断（本 Agent 未改该文件）。
+2. **P1-4**：`main.cpp` `HwlMapImage` 的输入 PE 校验强度需客户端确认（本轮仅在 `KDUStorePayloadInSection` 增加 `RtlImageNtHeader == NULL` 保护）。
+3. **P1-5/P1-6/P1-7/P2-1/P2-8/P2-9/P2-13/P3-9/P3-10**：`kduprov.cpp`、`victim.cpp`、`sup.cpp` 的驱动落盘、服务键、误卸载、TOCTOU、删除语义等，均未改。
+4. **P1-9**：`main.cpp` 的 `SeLoadDriver/SeDebug` 未关闭。
+5. **P1-12**：`sym.cpp` 符号下载与 DLL 搜索路径未改。
+6. **P2-5**：映射镜像保留完整 PE 头、池标签当密钥，未改（避免破坏现有映射语义）。
+7. **P2-6 剩余**：V2 的 `WorkItem` 在成功入队后仍由 stager 泄漏（无安全释放时机，需驱动侧配合）；`DriverName`/`ServiceKeyName` 的属主释放未动，避免双释放。
+8. **P1-8 剩余**：V3 仍使用硬编码 `objectSize` 与会话/注册表路径；未改为真实良性服务键（避免破坏驱动自读配置）。
+9. **P1-10 剩余**：仍未改为“私有映射 ntoskrnl”，当前只是导入解析后立即卸载。
+10. **P0-2 说明**：报告原建议“payload 放页尾”不可行——进入 cross-page 分支时 dispatch 偏移必然 > 半页，页尾 2KB 与 dispatch 重叠；本轮保留页首放置，改用整段归档 + 读回校验 + 回滚解决数据丢失问题。
+11. **P2-11/P2-12/P2-14/P3-1/P3-3/P3-5/P3-6/P3-7/P3-8**：`ps.cpp`/`sup.cpp`/`tests`/`idrv` 侧，未改。
+

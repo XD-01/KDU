@@ -23,7 +23,7 @@ PVOID KDUSetupShellCode(
     _In_ PVOID ImageBase,
     _Out_ PHANDLE SectionHandle);
 
-VOID KDUShowPayloadResult(
+NTSTATUS KDUShowPayloadResult(
     _In_ PKDU_CONTEXT Context,
     _In_ HANDLE SectionHandle,
     _In_ BOOL EventSignaled);
@@ -35,3 +35,16 @@ BOOL KDUMapDriver(
 BOOL WINAPI KDUPagePatchCallback(
     _In_ ULONG_PTR Address,
     _In_ PVOID UserContext);
+
+VOID KDURollbackPhysPatches(
+    _In_ PKDU_PHYSMEM_ENUM_PARAMS Params);
+
+BOOL KDUpPhysPatchesAlloc(
+    _In_ PKDU_PHYSMEM_ENUM_PARAMS Params);
+
+VOID KDUpPhysPatchesFree(
+    _In_ PKDU_PHYSMEM_ENUM_PARAMS Params);
+
+BOOL KDUReadPayloadStageState(
+    _In_ HANDLE SectionHandle,
+    _Out_ PULONG StageState);

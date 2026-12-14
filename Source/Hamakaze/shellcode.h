@@ -18,9 +18,26 @@
 *******************************************************************************/
 #pragma once
 
+//
+// Stager execution stage.
+//
+// Stored in the payload header (at the same offset for every version) so that
+// user mode can decide whether patched code may be restored. A patch may only
+// be rolled back while the stage is INIT, i.e. before the stager executed a
+// single instruction.
+//
+#define KDU_STAGE_INIT      0
+#define KDU_STAGE_RUNNING   1
+#define KDU_STAGE_DONE      2
+
 typedef struct _PAYLOAD_HEADER_V1 {
     ULONG ImageSize;
     IO_STATUS_BLOCK IoStatus;
+
+    //
+    // Execution stage, version independent offset.
+    //
+    volatile ULONG StageState;
 
     //
     // Variant specific fields.
@@ -36,6 +53,11 @@ typedef struct _PAYLOAD_HEADER_V2 {
     IO_STATUS_BLOCK IoStatus;
 
     //
+    // Execution stage, version independent offset.
+    //
+    volatile ULONG StageState;
+
+    //
     // Variant specific fields.
     //
     pfnExQueueWorkItem ExQueueWorkItem;
@@ -46,6 +68,11 @@ typedef struct _PAYLOAD_HEADER_V2 {
 typedef struct _PAYLOAD_HEADER_V3 {
     ULONG ImageSize;
     IO_STATUS_BLOCK IoStatus;
+
+    //
+    // Execution stage, version independent offset.
+    //
+    volatile ULONG StageState;
 
     //
     // Variant specific fields.

@@ -223,12 +223,31 @@ typedef struct _KDU_CONTEXT {
     FIXED_UNICODE_STRING DriverRegistryPath;
 
     //other
-    union {
-        ULONG64 ArbitraryData;
-        ULONG64 DispatchRva;
-    };
+    ULONG64 ArbitraryData;
+    ULONG64 DispatchRva;
 
 } KDU_CONTEXT, * PKDU_CONTEXT;
+
+//
+// Maximum number of physical memory regions archived for rollback.
+//
+#define KDU_PATCH_RECORD_MAX 8
+
+//
+// Maximum number of pages the signature is allowed to match. More matches
+// means the signature is too generic and the run is aborted.
+//
+#define KDU_PATCH_MAX_PAGES 4
+
+//
+// Original contents of a region overwritten by the physical memory patch
+// callback. Kept so that the victim can be restored byte for byte.
+//
+typedef struct _KDU_PATCH_RECORD {
+    ULONG_PTR Address;
+    ULONG Length;
+    BYTE Original[PAGE_SIZE];
+} KDU_PATCH_RECORD, * PKDU_PATCH_RECORD;
 
 typedef struct _KDU_PHYSMEM_ENUM_PARAMS {
     _In_ BOOL bWrite;
@@ -248,6 +267,13 @@ typedef struct _KDU_PHYSMEM_ENUM_PARAMS {
     _In_ PVOID DispatchSignature;
     _In_ ULONG DispatchSignatureLength;
     _In_ ULONG JmpAddress;
+
+    //
+    // Write archive and verification state, see KDUPagePatchCallback.
+    //
+    PKDU_PATCH_RECORD PatchRecords;
+    SIZE_T ccPatchRecords;
+    BOOL bPatchFailed;
 
 } KDU_PHYSMEM_ENUM_PARAMS, * PKDU_PHYSMEM_ENUM_PARAMS;
 
