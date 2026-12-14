@@ -416,7 +416,7 @@ BOOL VpCreateCallback(
             ntStatus = VppLoadUnloadDriver(
                 g_VictimServiceName,
                 driverFileName,
-                TRUE,
+                FALSE,
                 FALSE,
                 Callback,
                 CallbackParam);
@@ -480,7 +480,7 @@ BOOL VpCreateCallback(
 
                     ntStatus = VppLoadUnloadDriver(Name,
                         driverFileName,
-                        TRUE,
+                        FALSE,
                         FALSE,
                         Callback,
                         CallbackParam);

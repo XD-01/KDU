@@ -2948,6 +2948,13 @@ BOOL supBuildRandomTempFile(
     if (cchTemp == 0 || cchTemp >= MAX_PATH)
         return FALSE;
 
+    //
+    // Refuse UNC/device-namespace temp directories: a redirected %TEMP% would
+    // stage driver files on a network share.
+    //
+    if (szTemp[0] == L'\\' || szTemp[1] != L':' || szTemp[2] != L'\\')
+        return FALSE;
+
     supRandomHexName(L"w", szName, RTL_NUMBER_OF(szName));
     if (szName[0] == 0)
         return FALSE;

@@ -193,6 +193,58 @@ BOOL KDUProvExtractVulnerableDriver(
 }
 
 /*
+* KDUProvServiceKeyExists
+*
+* Purpose:
+*
+* Check whether a service key with the given name already exists.
+*
+*/
+static BOOL KDUProvServiceKeyExists(
+    _In_ LPCWSTR ServiceName
+)
+{
+    WCHAR szKey[MAX_PATH + 64];
+    UNICODE_STRING usKey;
+    OBJECT_ATTRIBUTES obja;
+    HANDLE hKey = NULL;
+    NTSTATUS status;
+
+    if (ServiceName == NULL || ServiceName[0] == 0)
+        return FALSE;
+
+    if (FAILED(StringCchPrintfW(szKey,
+        RTL_NUMBER_OF(szKey),
+        DRIVER_REGKEY,
+        NT_REG_PREP,
+        ServiceName)))
+    {
+        return TRUE;
+    }
+
+    RtlInitUnicodeString(&usKey, szKey);
+    InitializeObjectAttributes(&obja, &usKey, OBJ_CASE_INSENSITIVE, NULL, NULL);
+
+    status = NtOpenKey(&hKey, KEY_READ, &obja);
+    if (NT_SUCCESS(status)) {
+        NtClose(hKey);
+        return TRUE;
+    }
+
+    //
+    // Anything other than a clean "not found" is treated as existing: fail
+    // safe instead of taking over a key that cannot be inspected.
+    //
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND ||
+        status == STATUS_OBJECT_PATH_NOT_FOUND)
+    {
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+/*
 * KDUProvLoadVulnerableDriver
 *
 * Purpose:
@@ -235,6 +287,20 @@ BOOL KDUProvLoadVulnerableDriver(
     // name would overwrite (and later delete) a service key that may belong
     // to an installed vendor driver.
     //
+    if (KDUProvServiceKeyExists(Context->ServiceName)) {
+
+        //
+        // A key with this random name already exists: do not reuse it, it is
+        // not ours to load under or delete.
+        //
+        supPrintfEvent(kduEventError,
+            "[!] Service key \"%ws\" already exists, refusing to reuse it\r\n",
+            Context->ServiceName);
+
+        supSecurelyDeleteFile(lpFullFileName);
+        return FALSE;
+    }
+
     ntStatus = supLoadDriverEx(Context->ServiceName,
         lpFullFileName,
         FALSE,
@@ -247,8 +313,18 @@ BOOL KDUProvLoadVulnerableDriver(
         supPrintfEvent(kduEventInformation,
             "[+] Vulnerable driver \"%ws\" loaded\r\n", lpDriverName);
 
-        Context->bLoadedByUs = TRUE;
+        //
+        // Unload on release only when this run created the service key: a
+        // pre-existing key means the service is not exclusively ours.
+        //
+        Context->bLoadedByUs = bCreatedNew;
         Context->bServiceKeyCreated = bCreatedNew;
+
+        if (!bCreatedNew) {
+            supPrintfEvent(kduEventWarning,
+                "[~] Service key was not created by this run, the driver will not be unloaded on release\r\n");
+        }
+
         bLoaded = TRUE;
 
     }
@@ -394,6 +470,32 @@ void KDUProvOpenVulnerableDriverAndRunCallbacks(
 }
 
 /*
+* KDUProvRemoveServiceKey
+*
+* Purpose:
+*
+* Delete a service key created by this process.
+*
+*/
+static VOID KDUProvRemoveServiceKey(
+    _In_ LPCWSTR ServiceName
+)
+{
+    WCHAR szKey[MAX_PATH + 64];
+
+    if (ServiceName == NULL || ServiceName[0] == 0)
+        return;
+
+    if (SUCCEEDED(StringCchPrintfW(szKey,
+        RTL_NUMBER_OF(szKey),
+        L"System\\CurrentControlSet\\Services\\%ws",
+        ServiceName)))
+    {
+        supRegDeleteKeyTree(HKEY_LOCAL_MACHINE, szKey);
+    }
+}
+
+/*
 * KDUProvStopVulnerableDriver
 *
 * Purpose:
@@ -406,8 +508,9 @@ void KDUProvStopVulnerableDriver(
 )
 {
     NTSTATUS ntStatus;
-    LPCWSTR lpDriverName;
+    LPCWSTR lpDriverName = NULL;
     LPWSTR lpFullFileName = Context->DriverFileName;
+    BOOL bNoUnload;
 
     //
     // Never touch a driver that was already loaded before this process ran.
@@ -420,9 +523,48 @@ void KDUProvStopVulnerableDriver(
         return;
     }
 
-    lpDriverName = (Context->ServiceName[0] != 0) ?
-        Context->ServiceName :
-        Context->Provider->LoadData->DriverName;
+    if (Context->ServiceName[0] != 0) {
+        lpDriverName = Context->ServiceName;
+    }
+    else if (Context->Provider->LoadData != NULL) {
+        lpDriverName = Context->Provider->LoadData->DriverName;
+    }
+
+    if (lpDriverName == NULL || lpDriverName[0] == 0) {
+
+        supPrintfEvent(kduEventError,
+            "[!] No service name available to unload the vulnerable driver\r\n");
+
+        return;
+    }
+
+    bNoUnload = (Context->Provider->LoadData != NULL) &&
+        Context->Provider->LoadData->NoUnloadSupported;
+
+    if (bNoUnload) {
+
+        //
+        // The driver cannot be unloaded, but the records created by this run
+        // can still be removed: the service key (only when we created it) and
+        // the staged image.
+        //
+        if (Context->bServiceKeyCreated)
+            KDUProvRemoveServiceKey(lpDriverName);
+
+        if (lpFullFileName && lpFullFileName[0]) {
+            if (!supSecurelyDeleteFile(lpFullFileName)) {
+                supPrintfEvent(kduEventWarning,
+                    "[~] Staged driver file is still in use, it will remain on disk\r\n");
+            }
+        }
+
+        Context->ProviderState = StateUnloaded;
+
+        supPrintfEvent(kduEventInformation,
+            "[~] This driver does not support unload procedure, reboot PC to get rid of it\r\n");
+
+        return;
+    }
 
     //
     // Delete the service key only when this process created it.
@@ -627,7 +769,121 @@ static BOOL KDUProviderValidateDb(
         return FALSE;
     }
 
+    //
+    // Bound the entry count and validate every entry: a corrupted or crafted
+    // database must not be able to index outside the provider table or hand
+    // half-initialized metadata to the loader.
+    //
+    if (ProviderTable->NumberOfEntries > KDUProvGetCount()) {
+        supPrintfEvent(kduEventError,
+            "[!] %s has too many entries (%lu, max %lu)\r\n",
+            DbName,
+            ProviderTable->NumberOfEntries,
+            KDUProvGetCount());
+        return FALSE;
+    }
+
+    for (ULONG i = 0; i < ProviderTable->NumberOfEntries; i++) {
+
+        PKDU_DB_ENTRY entry = &ProviderTable->Entries[i];
+
+        if (entry->ProviderId >= KDUProvGetCount() ||
+            entry->VictimId >= KDU_VICTIM_MAX ||
+            entry->ResourceId == 0 ||
+            entry->SupportedShellFlags == 0 ||
+            entry->DriverName == NULL ||
+            entry->DriverName[0] == 0 ||
+            entry->DeviceName == NULL ||
+            entry->DeviceName[0] == 0)
+        {
+            supPrintfEvent(kduEventError,
+                "[!] %s entry %lu is invalid (provider %lu, resource %lu)\r\n",
+                DbName,
+                i,
+                entry->ProviderId,
+                entry->ResourceId);
+            return FALSE;
+        }
+    }
+
     printf_s("[+] Database %s version is OK\r\n", DbName);
+
+    return TRUE;
+}
+
+/*
+* KDUProviderResolveDbPath
+*
+* Purpose:
+*
+* Resolve and validate the external database path.
+*
+* The path may come from an environment variable, so it is treated as
+* untrusted input: only an absolute local file path is accepted, UNC/device
+* paths and reparse points are rejected. Without an override the database is
+* looked up next to this executable, never in the current directory.
+*
+*/
+static BOOL KDUProviderResolveDbPath(
+    _Out_writes_(cchPath) LPWSTR Path,
+    _In_ SIZE_T cchPath)
+{
+    DWORD cch;
+    DWORD attrs;
+    WCHAR szModule[MAX_PATH + 1];
+
+    if (Path == NULL || cchPath < MAX_PATH)
+        return FALSE;
+
+    Path[0] = 0;
+
+    cch = GetEnvironmentVariableW(L"HWIDLOAD_DB", Path, (DWORD)cchPath);
+
+    if (cch == 0) {
+
+        cch = GetModuleFileNameW(NULL, szModule, RTL_NUMBER_OF(szModule));
+        if (cch == 0 || cch >= RTL_NUMBER_OF(szModule))
+            return FALSE;
+
+        for (SIZE_T i = cch; i > 0; i--) {
+            if (szModule[i - 1] == L'\\') {
+                szModule[i - 1] = 0;
+                break;
+            }
+        }
+
+        if (FAILED(StringCchPrintfW(Path, cchPath, L"%ws\\%ws", szModule, DRV64DLL)))
+            return FALSE;
+    }
+    else if (cch >= cchPath) {
+
+        //
+        // The environment value did not fit: refuse it instead of silently
+        // loading a different file.
+        //
+        return FALSE;
+    }
+
+    //
+    // Accept only an absolute drive-letter path. This rejects UNC paths,
+    // device namespace paths and relative paths.
+    //
+    if (Path[1] != L':' || Path[2] != L'\\' ||
+        !((Path[0] >= L'A' && Path[0] <= L'Z') ||
+            (Path[0] >= L'a' && Path[0] <= L'z')))
+    {
+        return FALSE;
+    }
+
+    attrs = GetFileAttributesW(Path);
+    if (attrs == INVALID_FILE_ATTRIBUTES)
+        return FALSE;
+
+    if (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+        return FALSE;
+
+    if (GetDriveTypeW(Path) == DRIVE_REMOTE)
+        return FALSE;
 
     return TRUE;
 }
@@ -648,22 +904,20 @@ static HINSTANCE KDUProviderLoadExternalDb(
     KDU_DB_VERSION* pVersionInfo;
     PKDU_DB pTable;
     WCHAR szDbPath[MAX_PATH * 2];
-    LPCWSTR lpDbPath = DRV64DLL;
-    DWORD cchDbPath;
+    LPCWSTR lpDbPath = NULL;
 
     *ProviderTable = NULL;
 
     //
-    // Allow the database to live outside of the loader directory under an
-    // arbitrary name. The loader removes it together with the temporary
-    // directory after use.
+    // The database path is validated before it reaches the loader.
     //
-    cchDbPath = GetEnvironmentVariableW(L"HWIDLOAD_DB",
-        szDbPath,
-        RTL_NUMBER_OF(szDbPath));
+    if (!KDUProviderResolveDbPath(szDbPath, RTL_NUMBER_OF(szDbPath))) {
+        supPrintfEvent(kduEventError,
+            "[!] Drivers database path is missing or not trusted, abort\r\n");
+        return NULL;
+    }
 
-    if (cchDbPath > 0 && cchDbPath < RTL_NUMBER_OF(szDbPath))
-        lpDbPath = szDbPath;
+    lpDbPath = szDbPath;
 
     SetDllDirectory(NULL);
     hInstance = LoadLibraryExW(lpDbPath, NULL, DONT_RESOLVE_DLL_REFERENCES);
@@ -768,6 +1022,10 @@ HINSTANCE KDUProviderLoadDB(
             if (g_KduDbSource == KduDbSourceExternalDll) {
                 supShowWin32Error("[!] Cannot load drivers database", GetLastError());
             }
+            else if (g_KduDbSource == KduDbSourceAuto) {
+                supPrintfEvent(kduEventError,
+                    "[!] No usable drivers database (external and embedded both failed), abort\r\n");
+            }
             hInstance = NULL;
             break;
         }
@@ -795,6 +1053,13 @@ VOID KDUProviderUnloadDB(
     VOID
 )
 {
+    //
+    // Drop every reference into the database before the module goes away:
+    // otherwise g_KDUProviders keeps pointers into unmapped memory.
+    //
+    for (ULONG i = 0; i < KDUProvGetCount(); i++)
+        g_KDUProviders[i].LoadData = NULL;
+
     if (g_KduDbModule && g_KduDbModule != GetModuleHandle(NULL))
         FreeLibrary(g_KduDbModule);
 
@@ -1110,20 +1375,16 @@ PKDU_CONTEXT WINAPI KDUProviderCreate(
         //
         provLoadData = KDUProviderToDbEntry(providerId);
         if (provLoadData == NULL) {
-            if (providerId != KDU_PROVIDER_DEFAULT) {
-                supPrintfEvent(kduEventInformation,
-                    "[+] Provider with id %lu was not found in active database, will be using default provider (0)\r\n",
-                    providerId);
 
-                providerId = KDU_PROVIDER_DEFAULT;
-                provLoadData = KDUProviderToDbEntry(providerId);
-            }
+            //
+            // Never silently substitute the default provider: it is a
+            // different vulnerable driver with a different trust profile.
+            //
+            supPrintfEvent(kduEventError,
+                "[!] Provider id %lu is not present in the active database, abort\r\n",
+                providerId);
 
-            if (provLoadData == NULL) {
-                supPrintfEvent(kduEventError,
-                    "[!] Requested provider data was not found in database, abort\r\n");
-                break;
-            }
+            break;
         }
 
         //
@@ -1283,9 +1544,27 @@ PKDU_CONTEXT WINAPI KDUProviderCreate(
             Context->MaximumUserModeAddress = supQueryMaximumUserModeAddress();
             Context->MemoryTag = supSelectNonPagedPoolTag();
 
-            supBuildRandomTempFile(L".tmp",
+            //
+            // The staging path must be a real local path: a failure or a UNC
+            // %TEMP% (redirected share) would put the driver on the network and
+            // break the file cleanup contract.
+            //
+            if (!supBuildRandomTempFile(L".tmp",
                 Context->DriverFileName,
-                MAX_PATH * 2);
+                MAX_PATH * 2) ||
+                Context->DriverFileName[1] != L':' ||
+                Context->DriverFileName[2] != L'\\')
+            {
+                supPrintfEvent(kduEventError,
+                    "[!] Unable to build a local temporary path, abort\r\n");
+
+                supHeapFree(Context->DriverFileName);
+                Context->DriverFileName = NULL;
+                supHeapFree(Context);
+                Context = NULL;
+
+                break;
+            }
 
             if (Context->Provider->Callbacks.StartVulnerableDriver(Context)) {
 
@@ -1396,17 +1675,21 @@ VOID WINAPI KDUProviderRelease(
                 Context->DeviceHandle = NULL;
             }
 
-            if (Context->Provider->LoadData->NoUnloadSupported) {
+            //
+            // Call the stop callback for every instance this run owns. A
+            // provider that cannot unload its driver still has to drop the
+            // service key and staged file, which its stop callback does.
+            // A foreign instance of a no-unload provider is left untouched.
+            //
+            if (Context->Provider->LoadData != NULL &&
+                Context->Provider->LoadData->NoUnloadSupported &&
+                !Context->bLoadedByUs)
+            {
                 supPrintfEvent(kduEventInformation,
                     "[~] This driver does not support unload procedure, reboot PC to get rid of it\r\n");
             }
             else {
-
-                //
-                // Unload driver.
-                //
                 Context->Provider->Callbacks.StopVulnerableDriver(Context);
-
             }
 
             Context->ProviderState = StateUnloaded;
@@ -1420,8 +1703,11 @@ VOID WINAPI KDUProviderRelease(
         //
         // Free provider specific globals.
         //
-        if (Context->Provider->LoadData->UseSuperfetch)
+        if (Context->Provider->LoadData != NULL &&
+            Context->Provider->LoadData->UseSuperfetch)
+        {
             supFreeSuperfetchMemoryMapCache();
+        }
 
         supHeapFree(Context);
     }

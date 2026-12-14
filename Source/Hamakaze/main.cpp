@@ -99,6 +99,47 @@ static VOID HwlScrubEnvironment()
     SetEnvironmentVariableW(L"HWIDLOAD_VERBOSE", NULL);
 }
 
+/*
+* HwlDbPathIsRemovable
+*
+* Purpose:
+*
+* The database path is read from the environment and therefore untrusted.
+* Only a copy staged inside %TEMP% is treated as disposable; a file that lives
+* anywhere else belongs to the caller and must not be deleted.
+*
+*/
+static BOOL HwlDbPathIsRemovable(
+    _In_ LPCWSTR Path)
+{
+    WCHAR szTemp[MAX_PATH + 1];
+    DWORD cchTemp;
+
+    if (Path == NULL || Path[0] == 0)
+        return FALSE;
+
+    cchTemp = GetTempPathW(MAX_PATH, szTemp);
+    if (cchTemp == 0 || cchTemp >= MAX_PATH)
+        return FALSE;
+
+    //
+    // Case-insensitive prefix comparison without CRT helpers.
+    //
+    for (DWORD i = 0; i < cchTemp; i++) {
+
+        WCHAR a = Path[i];
+        WCHAR b = szTemp[i];
+
+        if (a >= L'a' && a <= L'z') a -= (L'a' - L'A');
+        if (b >= L'a' && b <= L'z') b -= (L'a' - L'A');
+
+        if (a != b)
+            return FALSE;
+    }
+
+    return TRUE;
+}
+
 #define HWIDLOAD_MAX_IMAGE_SIZE     (128 * 1024 * 1024)
 #define HWIDLOAD_MAX_SECTIONS       96
 
@@ -640,7 +681,7 @@ int main(
     KDUProviderUnloadDB();
     HwlReleaseNtoskrnl();
 
-    if (g_HwlDbPath[0] != 0)
+    if (HwlDbPathIsRemovable(g_HwlDbPath))
         supSecurelyDeleteFile(g_HwlDbPath);
 
     g_CleanupLockReady = FALSE;

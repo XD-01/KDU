@@ -72,6 +72,13 @@ BOOL DbUtilStartVulnerableDriver(
         g_DbUtilPackage.InstallFlags = INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE;
 
         bLoaded = supSetupManagePnpDriverPackage(Context, TRUE, &g_DbUtilPackage);
+
+        //
+        // The package was installed by this run: mark it as owned so the stop
+        // callback runs even though the driver is flagged as no-unload.
+        //
+        if (bLoaded)
+            Context->bLoadedByUs = TRUE;
     }
 
     //

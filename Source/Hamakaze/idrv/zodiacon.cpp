@@ -567,7 +567,10 @@ BOOL ZdcStartVulnerableDriver(
             supPrintfEvent(kduEventInformation,
                 "[+] Vulnerable driver \"%ws\" loaded\r\n", lpDriverName);
 
-            Context->bLoadedByUs = TRUE;
+            //
+            // Take ownership only when this run created the service key.
+            //
+            Context->bLoadedByUs = bCreatedNew;
             Context->bServiceKeyCreated = bCreatedNew;
             bLoaded = TRUE;
         }
