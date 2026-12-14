@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>KDU 跨模块全量审查报告（只读审查 · 2026-12-14）</title>
+<style>
+  :root{
+    --bg:#0f1216; --panel:#161b22; --panel2:#1c232c; --line:#2a323d;
+    --fg:#d7dee8; --muted:#8b98a8; --accent:#4ea1ff;
+    --crit:#ff5d5d; --high:#ff9f45; --med:#ffd75e; --low:#7fd6a2;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font:14px/1.7 -apple-system,"Segoe UI","Noto Sans CJK SC","Microsoft YaHei",sans-serif;}
+  .wrap{max-width:1180px;margin:0 auto;padding:32px 24px 80px}
+  h1{font-size:26px;line-height:1.35;margin:0 0 8px}
+  h2{font-size:19px;margin:40px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{font-size:15px;margin:26px 0 8px;color:#e8eef6}
+  p,li{color:var(--fg)}
+  .meta{color:var(--muted);font-size:13px}
+  .meta b{color:#c8d3e0;font-weight:600}
+  .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:22px 0 8px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .card .n{font-size:26px;font-weight:700;line-height:1.1}
+  .card .l{font-size:12px;color:var(--muted);margin-top:4px}
+  .c-crit .n{color:var(--crit)} .c-high .n{color:var(--high)}
+  .c-med .n{color:var(--med)} .c-low .n{color:var(--low)}
+  table{width:100%;border-collapse:collapse;margin:12px 0 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:8px 10px;vertical-align:top;text-align:left}
+  th{background:var(--panel2);color:#c9d5e3;font-weight:600;white-space:nowrap}
+  tbody tr:nth-child(even){background:#141920}
+  code,.mono{font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:12.5px}
+  code{background:#0b0e12;border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:#cfe3ff}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .sev{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:700;white-space:nowrap}
+  .s-crit{background:rgba(255,93,93,.14);color:var(--crit);border:1px solid rgba(255,93,93,.4)}
+  .s-high{background:rgba(255,159,69,.14);color:var(--high);border:1px solid rgba(255,159,69,.4)}
+  .s-med{background:rgba(255,215,94,.13);color:var(--med);border:1px solid rgba(255,215,94,.38)}
+  .s-low{background:rgba(127,214,162,.13);color:var(--low);border:1px solid rgba(127,214,162,.38)}
+  .finding{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--line);
+           border-radius:8px;padding:14px 16px;margin:14px 0}
+  .finding.crit{border-left-color:var(--crit)} .finding.high{border-left-color:var(--high)}
+  .finding.med{border-left-color:var(--med)} .finding.low{border-left-color:var(--low)}
+  .finding h4{margin:0 0 8px;font-size:14.5px}
+  .finding dl{display:grid;grid-template-columns:96px 1fr;gap:4px 12px;margin:0}
+  .finding dt{color:var(--muted);font-size:12.5px}
+  .finding dd{margin:0}
+  .note{background:#1a2129;border:1px solid var(--line);border-radius:8px;padding:12px 14px;color:#c2cddb;font-size:13px}
+  .ok{color:var(--low)} .bad{color:var(--crit)}
+  ul.tight{margin:6px 0 0 18px;padding:0} ul.tight li{margin:3px 0}
+  .tag{display:inline-block;font-size:11px;color:var(--muted);border:1px solid var(--line);
+       border-radius:4px;padding:0 6px;margin-left:6px}
+  footer{margin-top:48px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>KDU 跨模块全量审查报告</h1>
+<p class="meta">
+  <b>仓库</b> XD-01/KDU（分支 master，提交 <code>8aac3bd</code>，单提交历史）&nbsp;·&nbsp;
+  <b>版本</b> 1.5.1.2611 / 入口 <code>hwload.exe</code>&nbsp;·&nbsp;
+  <b>日期</b> 2026-12-14&nbsp;·&nbsp;
+  <b>方式</b> 只读静态审查（未改动任何代码）
+</p>
+
+<div class="note" style="margin-top:16px">
+<b>本轮定位：</b>这是<b>审查</b>而非修复。所有结论均可由仓库内代码/产物直接复核；凡依赖真实内核行为的判断，
+均显式标注 <span class="tag">需 VM 验证</span>，不与静态可判定结论混同。
+本次沙箱无 Windows 内核/快照环境，因此<b>未执行</b> Win7–11 实机与 HVCI/Secure Boot 验证。
+</div>
+
+<h2>一、结论摘要</h2>
+<div class="cards">
+  <div class="card c-crit"><div class="n">3</div><div class="l">Critical（阻断/确定性蓝屏）</div></div>
+  <div class="card c-high"><div class="n">12</div><div class="l">High（功能失效/稳定性/痕迹）</div></div>
+  <div class="card c-med"><div class="n">11</div><div class="l">Medium（健壮性/一致性）</div></div>
+  <div class="card c-low"><div class="n">6</div><div class="l">Low（可维护性/文档）</div></div>
+</div>
+
+<p>核心判断：<b>provider 机制本身（表 ↔ 数据库）在数量与标志位层面是一致的</b>（68 项对 68 项，数据库 75 条记录全部在界内、
+ID 单调无重复），但<b>三处“接线”是断的</b>——数据库文件名与产物名不一致、Hamakaze 工程没有编译资源脚本、
+CI 期望的产物名与实际 TargetName 不一致；同时新引入的 stdin 加载链路在<b>畸形输入</b>与<b>物理暴力写入无回滚</b>
+两条路径上存在确定性蓝屏风险。相比上游 KDU，本分支把重心放在“隐蔽”，但<b>卸载后内核与磁盘的痕迹收敛仍不完整</b>，
+且新增的 victim 伪装把驱动写入 <code>System32\drivers</code>，把“不可覆盖系统文件”的约束降级为一次存在竞态的文件属性检查。</p>
+
+<h2>二、审查范围与模块边界</h2>
+
+<h3>2.1 四个模块 × 覆盖程度</h3>
+<table>
+<thead><tr><th>模块</th><th>实际审查内容</th><th>覆盖度</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><b>Hamakaze 用户态</b><br><span class="mono">main.cpp / kduprov / sup / compress / victim / provlist</span></td>
+<td>stdin 读取与 PE 布局、provider 创建与释放、DB 加载、资源解码、victim 落盘与卸载、sup 关键 IO（驱动装载/卸载/注册表/安全删除/随机数）</td>
+<td>高（85%）</td><td>入口仅 517 行，逐行读完；sup.cpp 只读与装载链路相关的函数，未逐行审 4535 行</td></tr>
+
+<tr><td><b>Hamakaze 内核侧</b><br><span class="mono">shellcode / drvmap / dsefix / ps / pagewalk</span></td>
+<td>shellcode V1–V4 构建与导入解析、drvmap 三条写入路径（物理翻译/物理暴力/直写）、回滚逻辑、EPROCESS 偏移表、页表遍历</td>
+<td>中高（70%）</td><td>写入/回滚路径逐行读完；ps.cpp 仅审偏移选择与句柄表使用点的空值保护</td></tr>
+
+<tr><td><b>idrv / Tanikaze</b><br><span class="mono">35 个 idrv + tanikaze.h + kdu.db</span></td>
+<td>68 项 provider 表与 68 条 DB 记录的<b>机械一致性核对</b>、资源 ID ↔ kdu.db 条目、DB 二进制结构解析</td>
+<td>低（15%）</td><td><b>最大遗漏区</b>：约 9k 行 idrv 的 IOCTL 协议/参数校验未逐驱动审计（见 §7.2）</td></tr>
+
+<tr><td><b>Shared</b><br><span class="mono">minirtl / ntsup / ldr / thirdparty</span></td>
+<td>mini-CRT 的 strcpy/strncpy/strcat 语义、UNICODE_STRING 长度语义、ntsupWriteBufferToFile/IsObjectExists、随机数与安全删除</td>
+<td>中（50%）</td><td>ntsup.c 4655 行仅审被主流程调用的函数；AES/Whirlpool 第三方代码未审（未参与映射主链路）</td></tr>
+</tbody>
+</table>
+
+<h3>2.2 已核对通过的项（避免误报，先列“没有问题的部分”）</h3>
+<ul class="tight">
+<li><span class="ok">✔</span> <code>g_KDUProviders[]</code> 实测 <b>68 项</b>，provider ID 0–67 连续；<code>KDUEnsureProviderIdValid</code> 用该数组长度作上界，<b>不存在</b>“DB 有 id 68+ 导致越界索引”的路径（DB 越界 id 会被钳到默认 0）。</li>
+<li><span class="ok">✔</span> <code>kdu.db</code> 实测：签名 <code>RMDX</code>(‘XDMR’)、版本 1、<b>75 条</b>（68 provider + 2 victim + 5 data），<b>全部 offset+size 在文件内</b>、ID 单调递增、无重复。</li>
+<li><span class="ok">✔</span> 表 ↔ DB 标志一致性：<b>无</b>“PreferPhysical 但缺物理/内核读写回调”“RootTableFromLowStub 但缺 VirtualToPhysical”“UseSuperfetch 但缺 ValidatePrerequisites”等错配。
+18 个没有内核 RW 回调的 provider 分布为：<b>14</b> 个带 <code>PHYSICAL_BRUTE_FORCE</code>（走物理暴力路径，只需物理读写）、
+<b>2</b> 个（21 DBK64 / 25 Zemana）自带 <code>MapDriver</code>、<b>2</b> 个（41 / 43）无 <code>MapDriver</code> 且由能力校验拦截——
+<b>不存在</b>“走直写/翻译路径却缺内核 RW”的空指针调用组合。</li>
+<li><span class="ok">✔</span> 所有 idrv 的地址翻译统一走 <code>PwVirtualToPhysicalEx(g_UseLA57, …)</code>，非 LA57 变体已无调用者。</li>
+<li><span class="ok">✔</span> <code>ps.cpp</code> 句柄表路径在使用 <code>ObjectTableOffset</code> 前有 <code>== 0</code> 保护（<code>ps.cpp:970</code>），旧版本不会以偏移 0 去写 EPROCESS 头。</li>
+<li><span class="ok">✔</span> <code>KDUpMapDriverDirectVM/PhysicalTranslate</code> 具备“写前归档 → 写后校验 → 失败回滚”三段式，属于正向设计。</li>
+<li><span class="ok">✔</span> <code>supHeapAlloc</code> 使用 <code>HEAP_ZERO_MEMORY</code>，<code>KDU_CONTEXT</code> 的 <code>DispatchRva/ArbitraryData</code> 不会带垃圾值进入 drvmap。</li>
+</ul>
+
+<h2>三、问题清单（总表，按严重度）</h2>
+<table>
+<thead><tr><th style="width:78px">ID</th><th style="width:92px">严重度</th><th>标题</th><th style="width:150px">责任模块</th><th style="width:74px">优先级</th></tr></thead>
+<tbody>
+<tr><td><a href="#C-01">C-01</a></td><td><span class="sev s-crit">Critical</span></td><td>数据库默认文件名 <code>dw.bin</code> 与构建产物 <code>drv64.dll</code> 不一致，默认运行必然加载失败</td><td>Hamakaze 用户态 / 构建</td><td>P0</td></tr>
+<tr><td><a href="#C-02">C-02</a></td><td><span class="sev s-crit">Critical</span></td><td>输入 PE 的截断节区只 <code>break</code> 不失败，仍把半零化映像送入内核执行</td><td>Hamakaze 用户态</td><td>P0</td></tr>
+<tr><td><a href="#C-03">C-03</a></td><td><span class="sev s-crit">Critical</span></td><td>物理暴力映射无备份/无回滚，且签名误匹配会改写无关物理页</td><td>Hamakaze 内核侧</td><td>P0</td></tr>
+
+<tr><td><a href="#H-01">H-01</a></td><td><span class="sev s-high">High</span></td><td>Hamakaze 工程未包含 <code>resource.rc</code>，Taigei 资源与版本信息未嵌入</td><td>构建 / Hamakaze</td><td>P1</td></tr>
+<tr><td><a href="#H-02">H-02</a></td><td><span class="sev s-high">High</span></td><td>PostBuildEvent 指向不存在的 <code>Utils\GenAsIo2Unlock</code>，构建直接失败</td><td>构建</td><td>P1</td></tr>
+<tr><td><a href="#H-03">H-03</a></td><td><span class="sev s-high">High</span></td><td>CI 期望 <code>kdu.exe</code>，工程 TargetName 为 <code>hwload</code>，快照打包必然中断</td><td>构建 / CI</td><td>P1</td></tr>
+<tr><td><a href="#H-04">H-04</a></td><td><span class="sev s-high">High</span></td><td>设备打开失败时驱动已加载，Context 被释放且不卸载 → 驱动常驻 + 服务键残留</td><td>Hamakaze 用户态</td><td>P1</td></tr>
+<tr><td><a href="#H-05">H-05</a></td><td><span class="sev s-high">High</span></td><td>victim 驱动写入 <code>System32\drivers</code>，检查与写入间存在 TOCTOU，可覆盖真实启动关键驱动</td><td>Hamakaze 用户态 / Shared</td><td>P1</td></tr>
+<tr><td><a href="#H-06">H-06</a></td><td><span class="sev s-high">High</span></td><td>进程异常终止时不执行卸载/删除，伪装驱动永久驻留 <code>System32\drivers</code></td><td>Hamakaze 用户态</td><td>P1</td></tr>
+<tr><td><a href="#H-07">H-07</a></td><td><span class="sev s-high">High</span></td><td>资源数据库解析不校验 <code>EntryCount/Offset/Size</code> 与 blob 大小的关系</td><td>Hamakaze 用户态 / Tanikaze</td><td>P1</td></tr>
+<tr><td><a href="#H-08">H-08</a></td><td><span class="sev s-high">High</span></td><td>CHANGELOG 声称“阻断 Debug 模式映射”，实际仅 DSE 路径有守卫，-map 无守卫</td><td>Hamakaze 内核侧</td><td>P1</td></tr>
+<tr><td><a href="#H-09">H-09</a></td><td><span class="sev s-high">High</span></td><td>shellcode 版本掩码三处不一致：V4 仅 2 个 provider 支持，<code>SC_NONE</code> 的 2 个 provider 被入口强制拒绝</td><td>Shared / Tanikaze / Hamakaze</td><td>P1</td></tr>
+<tr><td><a href="#H-10">H-10</a></td><td><span class="sev s-high">High</span></td><td>Win7 启动依赖：<code>msdelta</code> 静态导入（<code>ApplyDeltaB</code>）<span class="tag">需 VM 验证</span></td><td>Hamakaze / 构建</td><td>P1</td></tr>
+<tr><td><a href="#H-11">H-11</a></td><td><span class="sev s-high">High</span></td><td>卸载后痕迹收敛不完整：MmUnloadedDrivers/PiDDBCache/hive 空闲区/USN/Prefetch/ETW</td><td>Hamakaze 内核侧 / 全链路</td><td>P1</td></tr>
+<tr><td><a href="#H-12">H-12</a></td><td><span class="sev s-high">High</span></td><td>Provider 32 触发符号服务器外联（msdl.microsoft.com）并落 <code>%TEMP%\Symbols</code> 缓存</td><td>Hamakaze 用户态 / sym</td><td>P1</td></tr>
+
+<tr><td><a href="#M-01">M-01</a></td><td><span class="sev s-med">Medium</span></td><td>全静默 + 顶层 <code>__except</code> 吞异常，半完成状态不可观测</td><td>Hamakaze 用户态</td><td>P2</td></tr>
+<tr><td><a href="#M-02">M-02</a></td><td><span class="sev s-med">Medium</span></td><td>DB 加载失败回落 dummy 嵌入式库，报“embedded database selected”假成功</td><td>Hamakaze 用户态</td><td>P2</td></tr>
+<tr><td><a href="#M-03">M-03</a></td><td><span class="sev s-med">Medium</span></td><td>provider 表（位置索引）与 DB（ProviderId 字段）是两份独立列表，无编译期断言</td><td>Tanikaze / Hamakaze</td><td>P2</td></tr>
+<tr><td><a href="#M-04">M-04</a></td><td><span class="sev s-med">Medium</span></td><td>设备对象存在即复用（不校验来源），并对真实厂商设备改写 DACL</td><td>Hamakaze 用户态</td><td>P2</td></tr>
+<tr><td><a href="#M-05">M-05</a></td><td><span class="sev s-med">Medium</span></td><td>版本门控形同虚设：68 项全为 7601..MAX，上限比较分支永不触发</td><td>Tanikaze / Hamakaze</td><td>P2</td></tr>
+<tr><td><a href="#M-06">M-06</a></td><td><span class="sev s-med">Medium</span></td><td>Win7/8 无 EPROCESS 偏移（<code>-ps</code> 不支持），DB 与文档均未标注</td><td>Hamakaze 内核侧 / Tanikaze</td><td>P2</td></tr>
+<tr><td><a href="#M-07">M-07</a></td><td><span class="sev s-med">Medium</span></td><td><code>kdu.db</code> 与 Taigei 二进制检入仓库，DBPACK 未接入构建 → 不可复现、易漂移</td><td>构建 / Tanikaze</td><td>P2</td></tr>
+<tr><td><a href="#M-08">M-08</a></td><td><span class="sev s-med">Medium</span></td><td>工具链 v145 vs README “VS2019+”；appveyor 引用 <code>kdu.sln</code>（实际 <code>KDU.sln</code>）</td><td>构建 / 文档</td><td>P2</td></tr>
+<tr><td><a href="#M-09">M-09</a></td><td><span class="sev s-med">Medium</span></td><td>发布二进制链接 tests 与大量不可达模块，导入面/体积/字符串暴露增加</td><td>Hamakaze / 构建</td><td>P2</td></tr>
+<tr><td><a href="#M-10">M-10</a></td><td><span class="sev s-med">Medium</span></td><td>未校验节表是否落在输入缓冲内，靠 1MB 堆容量兜底</td><td>Hamakaze 用户态</td><td>P2</td></tr>
+<tr><td><a href="#M-11">M-11</a></td><td><span class="sev s-med">Medium</span></td><td>跨页场景先装入口 <code>jmp</code> 后写 stager，存在跳到未初始化字节的竞态窗口</td><td>Hamakaze 内核侧</td><td>P2</td></tr>
+
+<tr><td><a href="#L-01">L-01</a></td><td><span class="sev s-low">Low</span></td><td>mini-CRT <code>_strcpy/_strcat</code> 无长度约束，靠调用点自律</td><td>Shared</td><td>P3</td></tr>
+<tr><td><a href="#L-02">L-02</a></td><td><span class="sev s-low">Low</span></td><td><code>HwlSilenceStdio</code> 的 NUL 句柄未关闭，<code>freopen_s</code> 失败被忽略</td><td>Hamakaze 用户态</td><td>P3</td></tr>
+<tr><td><a href="#L-03">L-03</a></td><td><span class="sev s-low">Low</span></td><td><code>supUnloadDriver</code> 在键不存在时会创建空服务键，自身不清理</td><td>Hamakaze 用户态</td><td>P3</td></tr>
+<tr><td><a href="#L-04">L-04</a></td><td><span class="sev s-low">Low</span></td><td>版本/变更记录不一致：CHANGELOG 最新 v1.5.0、二进制 1.5.1.2611、main.cpp 头 VERSION 2.00</td><td>文档</td><td>P3</td></tr>
+<tr><td><a href="#L-05">L-05</a></td><td><span class="sev s-low">Low</span></td><td>DB 版本用 <code>%lu</code> 打印 <code>WORD</code>（可变参提升）</td><td>Hamakaze 用户态</td><td>P3</td></tr>
+<tr><td><a href="#L-06">L-06</a></td><td><span class="sev s-low">Low</span></td><td>provider 41/43 的 <code>MapDriver=NULL</code>，但 DB 未用能力位表达“不支持 mapping”</td><td>Tanikaze</td><td>P3</td></tr>
+</tbody>
+</table>
+
+<h2>四、Critical 详情</h2>
+
+<div class="finding crit" id="C-01">
+<h4>C-01 数据库默认文件名与构建产物名不一致 <span class="sev s-crit">Critical</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Hamakaze 用户态（provider 层）+ 构建/打包</dd>
+<dt>位置</dt><dd>
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Shared/consts.h#L45">consts.h:45</a> <code>#define DRV64DLL L"dw.bin"</code>；
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L629-L657">kduprov.cpp:637-657</a> 以该值为默认路径；
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Tanikaze/Tanikaze.vcxproj#L85">Tanikaze.vcxproj:85</a> <code>TargetName=drv64</code>；
+  <a href="file:///workspace/KDU-ofucwsa2/.github/workflows/main.yml#L90-L99">workflow:90-99</a> 打包 <code>drv64.dll</code>
+</dd>
+<dt>触发条件</dt><dd>未设置 <code>HWIDLOAD_DB</code> 环境变量的任何一次运行（即默认用法）。</dd>
+<dt>影响</dt><dd>
+  <code>KDUProviderLoadExternalDb</code> 以相对路径 <code>dw.bin</code> 调 <code>LoadLibraryExW</code>；
+  发布包内文件名是 <code>drv64.dll</code> → 加载失败 → <code>KduDbSourceAuto</code> 回落到
+  <code>provdb.cpp</code> 的空嵌入式表（<code>gEmbeddedProvEntry[] = {{}}</code>）→ 所有映射立即失败（误报为“shellcode 不支持”）。
+  这是<b>当前分支默认路径 100% 失败</b>的功能性阻断。
+</dd>
+<dt>附带上限</dt><dd>相对路径 + <code>SetDllDirectory(NULL)</code> 仍保留“当前目录”搜索位；若从可写目录运行，<code>dw.bin</code> 可被同名文件劫持（以管理员权限执行任意 DLL 数据）。</dd>
+<dt>修复方向</dt><dd>三处统一为单一事实来源：产物名、默认加载名、发布包名一致；加载前用完整路径（<code>GetModuleFileName</code> 目录 + 固定名）而非相对名；失败时不得回落空表。</dd>
+</dl>
+</div>
+
+<div class="finding crit" id="C-02">
+<h4>C-02 畸形/截断输入 PE 被当作有效映像送入内核 <span class="sev s-crit">Critical</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Hamakaze 用户态（stdin 入口）</dd>
+<dt>位置</dt><dd><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/main.cpp#L293-L321">main.cpp:293-321</a></dd>
+<dt>证据</dt><dd>
+<pre class="mono" style="background:#0b0e12;border:1px solid var(--line);border-radius:6px;padding:10px;overflow:auto">if (virtualAddress &gt;= sizeOfImage)
+    break;                       // ← 不是 return NULL
+...
+if (pointerToRawData &gt; DataSize ||
+    sizeOfRawData &gt; DataSize - pointerToRawData)
+{
+    break;                       // ← 截断也被当作“停止拷贝”
+}
+RtlCopyMemory(imageBase + virtualAddress, Data + pointerToRawData, sizeOfRawData);</pre>
+</dd>
+<dt>触发条件</dt><dd>输入一个 PE32+ 头合法、但某个节区 <code>PointerToRawData/SizeOfRawData</code> 越界（截断文件、构造文件）。校验只覆盖 DOS/NT 头、Machine、Magic、SizeOfImage、入口 RVA，<b>不覆盖节区数据完整性</b>。</dd>
+<dt>影响</dt><dd>
+  <code>HwlMapImage</code> 仍返回非 NULL 且 <code>MappedSize=SizeOfImage</code>；缺失的节区在 <code>VirtualAlloc(MEM_COMMIT)</code>
+  后为全零。<code>drvmap</code> 会把该映像（含零化 .text）经共享节交给内核 shellcode，由
+  <code>PsCreateSystemThread</code> 调 <code>DriverEntry</code> → 执行零页/垃圾指令 → <b>确定性 bugcheck</b>（典型 0x50/0x1E/0x3B）。
+  由于入口在“读 stdin”链路上，属于输入可控的确定性垮机路径，与“不引入蓝屏风险”的硬性要求直接冲突。
+</dd>
+<dt>修复方向</dt><dd>节区越界/重叠/VirtualAddress 未对齐一律视为致命错误返回 NULL；补充 <code>SizeOfHeaders ≥ e_lfanew+sizeof(NT)</code>、
+节表落在 <code>DataSize</code> 内、<code>SizeOfImage == max(VirtualAddress+VirtualSize)</code> 的交叉校验；内核侧对入口所在页做一次可读性探测后再建线程。</dd>
+</dl>
+</div>
+
+<div class="finding crit" id="C-03">
+<h4>C-03 物理暴力映射：无备份、无回滚，签名误匹配即改写无关物理页 <span class="sev s-crit">Critical</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Hamakaze 内核侧（drvmap 物理暴力路径）</dd>
+<dt>位置</dt><dd>
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/drvmap.cpp#L935-L997">drvmap.cpp:935-997</a>（无归档/无回滚）；
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/drvmap.cpp#L554-L649">drvmap.cpp:554-649</a>（逐页签名匹配后直接写）
+</dd>
+<dt>触发条件</dt><dd>选择 14 个带 <code>PHYSICAL_BRUTE_FORCE</code> 的 provider（28/29/30/31/33/40/42/45/47/48/49/50/51/53，含 v1.5.0 新增的 HP WKS、Kontron、TPUP 等）执行 <code>-map</code> 等价操作。</dd>
+<dt>影响</dt><dd>
+  ① 与 <code>PhysicalTranslate/DirectVM</code> 不同，本路径<b>没有</b>“写前归档 → 失败回滚”，
+  <code>WaitForSingleObject</code> 超时（5s）后所有命中页保持已改写状态 → victim 驱动的派发例程下次被任何 IRP 调用时执行残缺代码 → BSOD（0x1E/0x3B/0x7E 视改写内容）。
+  ② 匹配仅依赖 <code>g_ProcExpSig</code> 这一小段字节；物理内存中出现同字节序列的无关页（另一份映像、页表附近、被 AV 映射的副本）会被一并覆写，
+  造成<b>与 victim 无关</b>的内核代码损坏。
+  ③ 跨页场景下先写入口 <code>jmp</code> 再写页首 payload，两次写之间窗口内进入该派发即跳入未初始化字节。
+</dd>
+<dt>修复方向</dt><dd>暴力路径至少要做到“命中页先读存整页 → 全部失败时按反向顺序回写”；缩小签名窗口并要求命中页可归属到已知 victim 映像（
+页内签名 + 映像基址一致性）；改写顺序改为 stager 先写、入口 <code>jmp</code> 最后写；超时后禁止保留改动。</dd>
+</dl>
+</div>
+
+<h2>五、High 详情</h2>
+
+<div class="finding high" id="H-01">
+<h4>H-01 工程未包含 <code>resource.rc</code>：Taigei 资源与版本信息全部缺失 <span class="sev s-high">High</span></h4>
+<dl>
+<dt>责任模块</dt><dd>构建 / Hamakaze</dd>
+<dt>位置</dt><dd>
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/KDU.vcxproj#L275-L281">KDU.vcxproj:275-281</a>（ItemGroup 只有 <code>None</code> 与 <code>MASM</code>，<b>无</b> <code>ResourceCompile</code>）；
+  对比 <a href="file:///workspace/KDU-ofucwsa2/Source/Tanikaze/Tanikaze.vcxproj#L175">Tanikaze.vcxproj:175</a> 有该项；
+  资源定义见 <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/resource.rc#L83-L95">resource.rc:83-95</a>
+</dd>
+<dt>触发条件</dt><dd>任何一次正常构建。</dd>
+<dt>影响</dt><dd>
+  ① 生成物无 <code>VS_VERSION_INFO</code>（版本/公司信息缺失，与 C-01 的产物识别问题叠加）；
+  ② <code>IDR_TAIGEI64 / IDR_TAIGEI32</code> 未嵌入，而 <code>sup.cpp:1911</code> 依赖 <code>KDULoadResource(IDR_TAIGEI64, …)</code> 提取 Taigei，
+  AsIO2/AsIO3 系 provider（13、22）的 <code>RegisterDriver</code> 会失败 → 回滚卸载，功能不可用；
+  ③ 图标缺失。
+</dd>
+<dt>修复方向</dt><dd>把 <code>resource.rc</code> 作为 <code>ResourceCompile</code> 加入两个配置；CI 增加“产物含版本资源 / 可提取 IDR_TAIGEI64”检查。</dd>
+</dl>
+</div>
+
+<div class="finding high" id="H-02">
+<h4>H-02 PostBuildEvent 路径不存在，Hamakaze 构建必然失败 <span class="sev s-high">High</span></h4>
+<dl>
+<dt>责任模块</dt><dd>构建</dd>
+<dt>位置</dt><dd><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/KDU.vcxproj#L75-L77">KDU.vcxproj:75-77</a> 与 <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/KDU.vcxproj#L109-L111">109-111</a>：
+<code>"$(ProjectDir)Utils\GenAsIo2Unlock" .\output\…\$(TargetName)$(TargetExt)</code></dd>
+<dt>触发条件</dt><dd>Debug 与 Release 两个配置均触发。</dd>
+<dt>影响</dt><dd>
+  实测 <code>Source/Hamakaze/Utils</code> <b>不存在</b>（工具实际位于 <code>Source/Utils/GenAsIo2Unlock</code>）→ 命令返回非 0 →
+  MSBuild 报 <code>MSB3073</code> → 构建失败。CI 的 “Build Hamakaze” 步骤因此无法产出任何二进制，属链式阻断。
+</dd>
+<dt>修复方向</dt><dd>更正为 <code>$(SolutionDir)Utils\GenAsIo2Unlock\output\…</code>，或把该工具纳入解决方案并声明项目依赖；失败不应静默（当前会失败，但错误信息指向不明确）。</dd>
+</dl>
+</div>
+
+<div class="finding high" id="H-03">
+<h4>H-03 CI 产物名与工程 TargetName 不一致 <span class="sev s-high">High</span></h4>
+<dl>
+<dt>责任模块</dt><dd>构建 / CI</dd>
+<dt>位置</dt><dd>
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/KDU.vcxproj#L53">KDU.vcxproj:53</a>（<code>TargetName=hwload</code>，Debug/Release 均如此）；
+  <a href="file:///workspace/KDU-ofucwsa2/.github/workflows/main.yml#L94-L99">workflow:94-99</a>（断言 <code>kdu.exe</code> 存在）
+</dd>
+<dt>触发条件</dt><dd>推送 master / PR / 手动触发 CI。</dd>
+<dt>影响</dt><dd><code>Collect snapshot files</code> 步骤 <code>throw "kdu.exe not found"</code>，整个流水线失败；
+即使绕过，发布物命名与 README、Help 截图、外部脚本全部不符（<code>kdu.exe</code> → <code>hwload.exe</code>），
+文档与实现出现系统性偏差。</dd>
+<dt>修复方向</dt><dd>确定唯一对外名称后，同步 TargetName、workflow、README、appveyor；建议在 CI 用 <code>$(TargetName)</code> 推导而不是硬编码。</dd>
+</dl>
+</div>
+
+<div class="finding high" id="H-04">
+<h4>H-04 设备打开失败 → 驱动已加载却无人卸载 <span class="sev s-high">High</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Hamakaze 用户态（provider 层）</dd>
+<dt>位置</dt><dd>
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L294-L327">kduprov.cpp:294-327</a>（返回值仅表示 <code>DeviceHandle != NULL</code>）；
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L1294-L1299">kduprov.cpp:1294-1299</a>（FALSE → 直接 <code>supHeapFree(Context)</code>）
+</dd>
+<dt>触发条件</dt><dd>驱动 <code>NtLoadDriver</code> 成功，但 <code>supOpenDriver</code> 失败：设备名不匹配、DACL 拒绝、设备尚未创建（异步 DriverEntry）、被安全软件拦截。</dd>
+<dt>影响</dt><dd>
+  <code>KDUProvStartVulnerableDriver</code> 在“已加载但打开失败”时返回 FALSE；<code>KDUProviderCreate</code> 释放 Context，
+  <b>不调用 <code>StopVulnerableDriver</code></b> → 易受攻击驱动常驻系统；<code>%TEMP%</code> 中已落盘的驱动文件不会被 <code>supSecurelyDeleteFile</code>
+  （该逻辑只在 <code>KDUProvStopVulnerableDriver</code> 内）→ <b>服务键 + 驱动文件 + 已加载模块</b> 三重残留。
+  这是“痕迹收敛”目标下最典型的半完成状态。
+</dd>
+<dt>修复方向</dt><dd>把“加载成功/打开成功”拆成两个状态；<code>StartVulnerableDriver</code> 失败路径必须走统一的
+<code>KDUFallBackOnLoad</code>（其中已含 Stop + 文件删除）。</dd>
+</dl>
+</div>
+
+<div class="finding high" id="H-05">
+<h4>H-05 victim 驱动写入 <code>System32\drivers</code>，存在覆盖真实驱动的 TOCTOU <span class="sev s-high">High</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Hamakaze 用户态（victim）+ Shared（文件写入）</dd>
+<dt>位置</dt><dd>
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/victim.cpp#L186-L200">victim.cpp:186-200</a>（伪装名池：nvraid/amdsata/iastoravc/megasr/lsi_sas3i…）；
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/victim.cpp#L300-L313">victim.cpp:300-313</a>（<code>GetFileAttributesW</code> 判存在）；
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Shared/ntos/ntsup.c#L1668">ntsup.c:1668</a>（<code>FILE_OVERWRITE_IF</code>）
+</dd>
+<dt>触发条件</dt><dd>检查与 <code>supWriteBufferToFile</code> 之间，目标文件被系统/安装程序创建（Windows Update 安装存储驱动、OEM 工具装驱动、并发运行第二个实例）。</dd>
+<dt>影响</dt><dd>
+  “绝不覆盖系统文件”仅由一次属性查询保证，而落盘 API 用 <code>FILE_OVERWRITE_IF</code> 会无条件截断已存在文件。
+  候选名全部是<b>启动关键存储驱动</b>，一旦覆盖真实驱动文件，对应机型可能无法引导或存储栈失效（0x7B / 启动修复），
+  且不属于“驱动自身 bug”，属于工具造成的不可逆破坏。
+</dd>
+<dt>修复方向</dt><dd>以 <code>FILE_CREATE</code>（存在即失败）语义写入并显式处理 <code>STATUS_OBJECT_NAME_COLLISION</code>（换下一个候选名），
+而不是“先查后写”；候选名避开启动关键存储驱动。</dd>
+</dl>
+</div>
+
+<div class="finding high" id="H-06">
+<h4>H-06 异常终止后伪装驱动永久驻留 <span class="sev s-high">High</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Hamakaze 用户态（victim）</dd>
+<dt>位置</dt><dd><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/victim.cpp#L658-L699">victim.cpp:658-699</a>（卸载/删文件只在 <code>VpRelease</code> 内）</dd>
+<dt>触发条件</dt><dd>进程崩溃、被任务管理器结束、被 AV 终止、映射过程中断电/复位；或 <code>VpRelease</code> 前 <code>break</code> 后遗漏调用。</dd>
+<dt>影响</dt><dd><code>System32\drivers\nvraid.sys</code>（内容为 Process Explorer 驱动，签名与文件名不符）留在系统；
+下次运行会因文件已存在而换名，长期累积多个伪装文件；安全产品关联“文件签名 ≠ 名称 + 非常规加载”即可定位。
+这既是痕迹问题，也会让机器“看起来像被装了坏驱动”。</dd>
+<dt>修复方向</dt><dd>注册进程退出/控制台关闭处理；以 <code>FILE_FLAG_DELETE_ON_CLOSE</code> 或“重启后删除”兜底；
+启动时清理本工具命名空间内的遗留文件（带自校验，避免误删）。</dd>
+</dl>
+</div>
+
+<div class="finding high" id="H-07">
+<h4>H-07 资源数据库解析缺少边界校验 <span class="sev s-high">High</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Hamakaze 用户态（compress）+ Tanikaze（DBPACK 格式）</dd>
+<dt>位置</dt><dd><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/compress.cpp#L33-L78">compress.cpp:33-78</a>；
+写入侧 <a href="file:///workspace/KDU-ofucwsa2/Source/Utils/DBPACK/DBPACK.cpp#L292-L345">DBPACK.cpp:292-345</a></dd>
+<dt>触发条件</dt><dd><code>dw.bin</code>/数据库被截断、损坏、或按 <code>HWIDLOAD_DB</code> 指向自定义文件。</dd>
+<dt>影响</dt><dd>
+  解析器只校验 <code>Signature=='XDMR'</code>，随后直接用 <code>Header->EntryCount</code> 做二分查找上界、
+  直接用 <code>Entries[Mid].Offset</code> 做指针偏移，<b>不与 <code>supQueryResourceData</code> 返回的 blob 大小比较</b>。
+  <code>EntryCount</code> 被改大 → 越界读；<code>Offset/Size</code> 被改大 → 后续 <code>RtlCopyMemory</code> 越界读并进入解压器。
+  表现为进程崩溃（被顶层 <code>__except</code> 吞掉，见 M-01），或把任意数据当驱动映像送入内核。
+</dd>
+<dt>修复方向</dt><dd>把 blob 长度传入查询函数；校验 <code>12 + EntryCount*12 ≤ blobSize</code>、每条 <code>offset ≥ 表尾 && offset+size ≤ blobSize</code>；
+校验 <code>Version==RESOURCE_DB_VERSION</code>（当前完全未检查）。</dd>
+</dl>
+</div>
+
+<div class="finding high" id="H-08">
+<h4>H-08 “阻断 Debug 模式映射”在 -map 路径缺失 <span class="sev s-high">High</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Hamakaze 内核侧</dd>
+<dt>位置</dt><dd>
+  <a href="file:///workspace/KDU-ofucwsa2/CHANGELOG.txt#L7">CHANGELOG:7</a> 声称已阻断；
+  实际守卫仅存在于 <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/dsefix.cpp#L804-L807">dsefix.cpp:804-807</a>；
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/drvmap.cpp#L1212">drvmap.cpp 全文无 <code>_DEBUG</code> 守卫</a>；
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/shellcode.cpp#L1870-L1879">shellcode.cpp:1870-1879</a> 在 Debug 下<b>跳过</b>尺寸上限检查；
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/shellcode.cpp#L1910-L1938">shellcode.cpp:1910-1938</a> 用测试桩替代真实导入
+</dd>
+<dt>触发条件</dt><dd>用 Debug 配置构建并执行映射。</dd>
+<dt>影响</dt><dd>
+  ① <code>procSize &gt; bootstrapSize</code> 时不 return，随后 <code>RtlCopyMemory(pvBootstrap, procPtr, procSize)</code>
+  覆盖固定大小 bootstrap 区 → 用户态堆越界写；
+  ② payload 的 <code>ZwClose/PsCreateSystemThread/ObCreateObject…</code> 被填成<b>用户态测试函数地址</b>，
+  内核线程按该地址调用 → 必然 bugcheck（0x50/0xC0000005 类）；
+  ③ 与 CHANGELOG 声明不符，属“已知风险但实际未修”。
+</dd>
+<dt>修复方向</dt><dd>把 DSE 路径的 <code>#ifdef _DEBUG return FALSE</code> 同样加到 <code>KDUMapDriver</code>/<code>KDUSetupShellCode</code> 入口，
+且不要依赖编译期开关（Release 也要在运行期识别“payload 内是用户态地址”并拒绝执行）。</dd>
+</dl>
+</div>
+
+<div class="finding high" id="H-09">
+<h4>H-09 shellcode 版本掩码在三个模块间不一致 <span class="sev s-high">High</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Shared（掩码定义）/ Tanikaze（DB 逐项取值）/ Hamakaze（入口与校验）</dd>
+<dt>位置</dt><dd>
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Shared/consts.h#L343-L350">consts.h:343-350</a>
+  （<code>ALL_DEFAULT = V1|V2|V3</code>，V4 另定义；<code>SC_NONE=0</code>）；
+  入口 <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/main.cpp#L409-L413">main.cpp:409-413</a>（只接受 1–4，<b>永远不会传 0</b>）；
+  校验 <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L1118-L1125">kduprov.cpp:1118-1125</a>
+</dd>
+<dt>实测取值分布（解析 <code>tanikaze.h</code> 68 项）</dt><dd>
+  <b>64</b> 项 <code>KDUPROV_SC_ALL_DEFAULT</code>（V1|V2|V3）；<b>2</b> 项 <code>KDUPROV_SC_V4</code>——provider 21 DBK64
+  (<a href="file:///workspace/KDU-ofucwsa2/Source/Tanikaze/tanikaze.h#L351">:351</a>) 与 25 Zemana
+  (<a href="file:///workspace/KDU-ofucwsa2/Source/Tanikaze/tanikaze.h#L411">:411</a>)；<b>2</b> 项 <code>KDUPROV_SC_NONE</code>——provider 41 Binalyze
+  (<a href="file:///workspace/KDU-ofucwsa2/Source/Tanikaze/tanikaze.h#L651">:651</a>) 与 43 Razer
+  (<a href="file:///workspace/KDU-ofucwsa2/Source/Tanikaze/tanikaze.h#L681">:681</a>)。
+</dd>
+<dt>触发条件</dt><dd>① <code>HWIDLOAD_SC=4</code> 且使用默认 provider 0（或其余 64 项之一）；② 以 <code>HWIDLOAD_PROVIDER=41/43</code> 运行。</dd>
+<dt>影响</dt><dd>
+  ① V4 只在 DBK64/Zemana 两个“自带 MapDriver”的 provider 上有意义，默认路径设置 <code>SC=4</code> 必被拒绝，
+  错误信息仍打印 “supported mask: 0x7”，与实际能力（V4）无关；<code>ScBuildInitCodeForVersion</code> 又把 V4 当 V1 处理，
+  说明 V4 并未真正独立实现，属“半成品特性”暴露在入口。
+  ② 更实质的问题：41/43 声明 <code>SC_NONE</code>（意为“不需要 shellcode，调用方应传 0”），而新入口把版本硬钳到 1–4，
+  于是这两个 provider 在 <code>KDUProviderCreate</code> 阶段<b>无条件</b>被拒绝——即便将来只想用它们的
+  <code>OpenProcess</code> 能力（二者确实只有 OpenProcess 回调）。这属于“入口语义”与“DB 能力声明”不匹配。
+</dd>
+<dt>修复方向</dt><dd>入口区分“映射需要 shellcode”与“仅打开进程不需要”：非映射动作传 <code>KDU_SHELLCODE_NONE</code>；
+同时把 V4 要么补齐为真实变体并加入 <code>ALL_DEFAULT</code>，要么从入口可接受集合中移除，避免用户设置后得到误导性错误。</dd>
+</dl>
+</div>
+
+<div class="finding high" id="H-10">
+<h4>H-10 Win7 兼容风险：<code>msdelta</code> 静态导入 <span class="sev s-high">High</span> <span class="tag">需 VM 验证</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Hamakaze / 构建</dd>
+<dt>位置</dt><dd><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/compress.cpp#L20-L23">compress.cpp:20-23</a>
+<code>#include &lt;msdelta.h&gt;; #pragma comment(lib,"msdelta.lib")</code>，
+<a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/compress.cpp#L207-L244">207-244</a> 直接调用 <code>ApplyDeltaB/DeltaFree</code></dd>
+<dt>触发条件</dt><dd>在 Windows 7 上启动 <code>hwload.exe</code>。</dd>
+<dt>影响</dt><dd>
+  <code>ApplyDeltaB</code> 属 Delta Compression API，官方最低客户端为 Windows 8；若目标 Win7 无 <code>msdelta.dll</code>，
+  由于是<b>静态导入</b>（非延迟加载/非动态解析），进程在加载阶段即失败（<code>STATUS_DLL_NOT_FOUND</code> / 0xC0000135），
+  所有命令都不可用——包括与解压无关的路径。这将直接推翻 README 的 “Windows 7/8/8.1/10/11” 声明。
+  需在 Win7 SP1 快照上以 <code>dumpbin /imports</code> 与实机启动双重确认。
+</dd>
+<dt>修复方向</dt><dd>改为运行期 <code>LoadLibrary("msdelta.dll")+GetProcAddress</code>，缺失时降级为“仅支持未压缩资源”并给出明确错误；
+或改用 Win7 可用的 <code>mspatcha</code>/自带解压。</dd>
+</dl>
+</div>
+
+<div class="finding high" id="H-11">
+<h4>H-11 卸载后痕迹收敛不完整（与硬性要求直接冲突） <span class="sev s-high">High</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Hamakaze 内核侧 + 全链路</dd>
+<dt>位置</dt><dd>
+  <a href="file:///workspace/KDU-ofucwsa2/README.md#L116-L119">README:116-119</a> 明确“不修改 MmUnloadedDrivers / PiDDBCacheTable”；
+  已实现的收敛仅：随机服务名 <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L217-L224">kduprov.cpp:217-224</a>、
+  删键 <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L405-L426">405-426</a>、
+  擦除删除 <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/sup.cpp#L2930-L2993">sup.cpp:2930-2993</a>
+</dd>
+<dt>触发条件</dt><dd>每一次加载/卸载（无论成败）。</dd>
+<dt>影响</dt><dd>即便服务键被删、文件被覆写，以下记录仍可复原本次运行：
+<ul class="tight">
+<li><b>MmUnloadedDrivers</b>：驱动文件名、基址、大小（内核池，重启后仍在）；</li>
+<li><b>PiDDBCacheTable</b>：驱动映像的加载历史；</li>
+<li><b>注册表 hive 空闲区/USN</b>：<code>Services\&lt;随机名&gt;</code> 键名与 <code>ImagePath</code> 在删除后仍留在 hive 页与 <code>$LogFile</code>；</li>
+<li><b>NTFS $MFT/USN Journal</b>：<code>%TEMP%\w*.tmp</code> 与 <code>System32\drivers\*.sys</code> 的创建/删除记录（<code>supSecurelyDeleteFile</code> 只覆写内容，不动元数据）；</li>
+<li><b>Prefetch / Amcache</b>：<code>hwload.exe</code> 执行痕迹；</li>
+<li><b>ETW</b>：<code>NtLoadDriver</code> 在内核提供程序（如 Microsoft-Windows-Kernel-Boot/Registry）留下事件；</li>
+<li><b>进程/模块面</b>：<code>ntoskrnl.exe</code> 曾被映射进用户进程（虽有 <code>HwlReleaseNtoskrnl</code> 卸载，卸载动作本身也产生映像加载/卸载记录）。</li>
+</ul>
+因此现有手段只降低“可读性”，不构成“不可追溯”。若要达到“不留可追溯痕迹”，必须额外处理 MmUnloadedDrivers / PiDDBCache
+（README 明确拒绝，属<b>需求冲突</b>，需产品决策而非代码修补），并处理 hive 空闲区与 USN。
+</dd>
+<dt>修复方向</dt><dd>先做需求裁决：要么修改 README 的“隐蔽”表述与验收标准，要么把内核痕迹清理列为功能项（同时评估 PatchGuard 风险，
+并加“仅在测试机启用”的开关）。至少应补齐：<code>System32\drivers</code> 落盘方案的替代（改用 <code>\??\C:\...</code> 之外的不可枚举路径并不现实，
+可考虑 <code>%TEMP%</code> + 短生命周期 + <code>FILE_FLAG_DELETE_ON_CLOSE</code>）。</dd>
+</dl>
+</div>
+
+<div class="finding high" id="H-12">
+<h4>H-12 Provider 32 触发符号服务器外联与磁盘缓存 <span class="sev s-high">High</span></h4>
+<dl>
+<dt>责任模块</dt><dd>Hamakaze 用户态（sym）+ Tanikaze（标志）</dd>
+<dt>位置</dt><dd>
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/sym.cpp#L222-L256">sym.cpp:222-256</a>
+  （<code>srv*%ws\Symbols*https://msdl.microsoft.com/download/symbols</code>）；
+  <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L1194-L1198">kduprov.cpp:1194-1198</a>；
+  标志来源 <a href="file:///workspace/KDU-ofucwsa2/Source/Tanikaze/tanikaze.h#L515">tanikaze.h:515（provider 32 Lenovo DD）</a>
+</dd>
+<dt>触发条件</dt><dd>使用 provider 32 执行任意动作。</dd>
+<dt>影响</dt><dd>DbgHelp 会解析 <code>srv*</code> 路径并<b>主动向 msdl.microsoft.com 发起 HTTPS 请求</b>，下载 PDB 到 <code>%TEMP%\Symbols</code>；
+这些 PDB 与目录<b>不会被清理</b>（<code>supFreeSuperfetchMemoryMapCache</code> 之类只清内存缓存）。后果：
+① 出网行为在防火墙/代理/DNS 日志中与“正常符号下载”无法区分，但时间点与本次运行强相关；
+② 离线/隔离环境失败，provider 32 不可用；
+③ <code>%TEMP%\Symbols</code> 是长期磁盘痕迹。
+</dd>
+<dt>修复方向</dt><dd>默认禁止联网符号解析（<code>SYMOPT_FAIL_CRITICAL_ERRORS</code> 不足，需去掉 <code>srv*</code> 或改成离线目录）；
+若必须联网，显式要求操作者设置开关并清理符号缓存目录；在 provider 32 的 DB 描述中标注“需要符号/联网”。</dd>
+</dl>
+</div>
+
+<h2>六、Medium / Low 要点（简表 + 关键证据）</h2>
+
+<table>
+<thead><tr><th style="width:74px">ID</th><th>要点与证据</th><th style="width:130px">责任模块</th></tr></thead>
+<tbody>
+<tr id="M-01"><td><b>M-01</b></td>
+<td><b>静默 + 吞异常。</b><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/main.cpp#L489-L499">main.cpp:489-499</a> 用 <code>__except(EXCEPTION_EXECUTE_HANDLER)</code> 把任意 AV 变成 <code>retVal=-1</code>；
+<a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/main.cpp#L58-L82">58-82</a> 默认把 stdout/stderr 全部重定向到 NUL。
+影响：C-02/H-07 这类缺陷表现为“静默失败”，只剩退出码；半完成的内核修改（如已写页未回滚）无法被发现，往往在重启/卸载时才爆发。</td><td>Hamakaze 用户态</td></tr>
+
+<tr id="M-02"><td><b>M-02</b></td>
+<td><b>回落 dummy 库造成假成功。</b><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/provdb.cpp#L25-L32">provdb.cpp:25-32</a> 的 <code>gEmbeddedProvEntry[] = {{}}</code> 使
+<code>NumberOfEntries=1</code>、<code>Entries</code> 非空，恰好通过 <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L609-L614">kduprov.cpp:609-614</a> 的校验；
+于是先打印“Embedded drivers database selected”，再因 <code>SupportedShellFlags=0</code> 报“shellcode 不支持”——与真实原因（DB 文件没找到）完全无关。</td><td>Hamakaze 用户态</td></tr>
+
+<tr id="M-03"><td><b>M-03</b></td>
+<td><b>两份 68 项列表靠人工保序。</b>回调表按<b>数组下标</b>索引（<a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L1115">kduprov.cpp:1115</a> <code>&amp;g_KDUProviders[providerId]</code>），
+DB 按 <b><code>ProviderId</code> 字段</b>查表（<a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L31-L45">31-45</a>）。
+当前 68/68 对齐且版本号严格相等（<code>KDUProviderValidateDb</code>），所以暂时安全；但任何一次“DB 改动未同步表顺序”都会静默换掉驱动（版本号相同的情况下）。建议加 <code>static_assert(RTL_NUMBER_OF(g_KDUProviders)==N)</code> 与启动期逐项校验 <code>Entries[i].ProviderId==i</code>。</td><td>Tanikaze / Hamakaze</td></tr>
+
+<tr id="M-04"><td><b>M-04</b></td>
+<td><b>“设备已存在”即复用真实驱动。</b><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L268-L284">kduprov.cpp:268-284</a> 仅按设备对象名判断，
+随后 <a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L469-L528">469-528</a> 会 <code>NtSetSecurityObject</code> 改写其 DACL 并做句柄降权。
+在确实装有 ASUS/Intel/Realtek 等厂商驱动的机器上，等于对真实驱动发任意 IOCTL 并改其安全描述符——可能触发硬件异常或厂商驱动 assert（<span class="tag">需 VM 验证</span>），也加深系统痕迹。</td><td>Hamakaze 用户态</td></tr>
+
+<tr id="M-05"><td><b>M-05</b></td>
+<td><b>版本门控名存实亡。</b>68 条 DB 全部 <code>Min=KDU_MIN_NTBUILDNUMBER(7601)</code>、<code>Max=KDU_MAX_NTBUILDNUMBER</code>；
+<a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L1170-L1177">kduprov.cpp:1170-1177</a> 的上限告警分支因此永不执行。
+10 个 <code>USE_SUPERFETCH</code> provider（含 v1.5.0 的 HP/Kontron）在 Win7 上同样会被放行，而 Superfetch 翻译在 Win7 的可用性未验证。</td><td>Tanikaze / Hamakaze</td></tr>
+
+<tr id="M-06"><td><b>M-06</b></td>
+<td><b>Win7/8 无 EPROCESS 偏移。</b><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/ps.cpp#L485-L553">ps.cpp:485-553</a> 对 7600/7601/9200 直接 <code>default: return FALSE</code>；
+而 DB 与 README 未标注 <code>-ps</code> 的版本下限。当前因 CLI 移除而不可达（见 §7.1），一旦恢复 CLI 即为“文档说支持、实际拒绝”。</td><td>Hamakaze 内核侧 / Tanikaze</td></tr>
+
+<tr id="M-07"><td><b>M-07</b></td>
+<td><b>数据库不可复现。</b><code>Source/Tanikaze/data/kdu.db</code>（2,072,534 B）与 <code>res/*.bin</code> 均为检入二进制；
+<code>DBPACK.vcxproj</code> 不在 <a href="file:///workspace/KDU-ofucwsa2/Source/KDU.sln#L6-L13">KDU.sln</a>，GitHub workflow 也不调用它。
+后果：在 <code>tanikaze.h</code> 增删 provider 后，若忘记手工重打包，运行期为“provider 不存在/资源缺失”，且无任何构建期报错。</td><td>构建 / Tanikaze</td></tr>
+
+<tr id="M-08"><td><b>M-08</b></td>
+<td><b>工具链/路径不一致。</b><a href="file:///workspace/KDU-ofucwsa2/appveyor.yml#L6-L11">appveyor.yml:6-11</a> 用 <code>Visual Studio 2026</code> + <code>v145</code>；
+三个 vcxproj 硬编码 <code>v145</code>；<a href="file:///workspace/KDU-ofucwsa2/README.md#L145">README:145</a> 写 “VS2019 or later”（VS2019 无 v145）；
+appveyor 构建 <code>Source/kdu.sln</code>，实际文件是 <code>Source/KDU.sln</code>（Windows 大小写不敏感可过，迁移到大小写敏感 runner 即失败）。</td><td>构建 / 文档</td></tr>
+
+<tr id="M-09"><td><b>M-09</b></td>
+<td><b>发布二进制包含测试与不可达模块。</b><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/KDU.vcxproj#L190-L191">KDU.vcxproj:190-191</a> 编译
+<code>tests\tests.cpp</code>、<code>tests\test_dsefix.cpp</code>；同时 ps/dsefix/diag/provlist/hash/sigcheck/ipcsvc/sym 全部参与链接。
+即使不可达，它们仍扩大导入表与字符串面（可被特征扫描），也让“不可达代码”里的缺陷无法通过测试发现。</td><td>Hamakaze / 构建</td></tr>
+
+<tr id="M-10"><td><b>M-10</b></td>
+<td><b>节表未做输入边界校验。</b><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/main.cpp#L248-L266">main.cpp:248-266</a> 只验证
+<code>e_lfanew+sizeof(IMAGE_NT_HEADERS) ≤ DataSize</code>，但 <code>IMAGE_FIRST_SECTION</code> 之后要读 <code>NumberOfSections*40</code> 字节（最多 3840）。
+实际未越出堆分配（首个分配即 1 MB，容量 ≥ 长度），但读到的是未初始化数据并被当作节表使用，属健壮性缺陷。</td><td>Hamakaze 用户态</td></tr>
+
+<tr id="M-11"><td><b>M-11</b></td>
+<td><b>跨页写入顺序存在竞态窗口。</b><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/drvmap.cpp#L803-L822">drvmap.cpp:803-822</a>
+先写入口 <code>jmp</code>，再写 stager payload。两者之间若 victim 派发例程被 IRP 调用，会跳到尚未写入的字节（可能仍是旧代码或半写状态）→ BSOD。
+正确顺序应为“先写 payload、后写跳转”。</td><td>Hamakaze 内核侧</td></tr>
+
+<tr id="L-01"><td><b>L-01</b></td>
+<td>mini-CRT <code>_strcpy/_strcat</code> 无长度参数（<a href="file:///workspace/KDU-ofucwsa2/Source/Shared/minirtl/_strcpy.c#L3-L21">_strcpy.c:3-21</a>、<a href="file:///workspace/KDU-ofucwsa2/Source/Shared/minirtl/_strcat.c#L3-L18">_strcat.c:3-18</a>）。
+当前调用点（<code>USER_SHARED_DATA-&gt;NtSystemRoot</code> 拼 <code>\system32\ntoskrnl.exe</code>，缓冲区 520 WCHAR）在界内，但缺乏系统性约束，属潜在隐患。</td><td>Shared</td></tr>
+
+<tr id="L-02"><td><b>L-02</b></td>
+<td><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/main.cpp#L58-L82">main.cpp:58-82</a>：<code>freopen_s</code> 返回值未检查；<code>CreateFileW(L"NUL")</code> 的句柄设置给 std 后从不关闭（进程退出回收，无实际影响）。</td><td>Hamakaze 用户态</td></tr>
+
+<tr id="L-03"><td><b>L-03</b></td>
+<td><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/sup.cpp#L1068-L1072">sup.cpp:1068-1072</a> 调 <code>supxCreateDriverEntry(NULL, …)</code>，其内部 <code>RegCreateKeyEx</code> 会在键不存在时<b>新建</b>空服务键并写入
+<code>Type/Start/ErrorControl</code>（无 <code>ImagePath</code>）；<code>supUnloadDriver</code> 失败时自身不删除。调用方（<code>KDUProvStopVulnerableDriver</code>、
+<code>VppRemoveServiceKey</code>）已补偿，故列为 Low。</td><td>Hamakaze 用户态</td></tr>
+
+<tr id="L-04"><td><b>L-04</b></td>
+<td>版本叙事不一致：<a href="file:///workspace/KDU-ofucwsa2/CHANGELOG.txt#L1">CHANGELOG:1</a> 最新为 v1.5.0；<a href="file:///workspace/KDU-ofucwsa2/Source/Shared/consts.h#L22-L25">consts.h:22-25</a> 为 1.5.1.2611；
+<a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/main.cpp#L7">main.cpp:7</a> 头注释 VERSION 2.00。stdin 加载器等自定义改动未进入变更记录 → 审计/回溯困难。</td><td>文档</td></tr>
+
+<tr id="L-05"><td><b>L-05</b></td>
+<td><a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L594-L604">kduprov.cpp:594-604</a> 用 <code>%lu</code> 打印 <code>WORD</code> 字段（默认实参提升为 <code>int</code>）。
+x64 Windows 上 <code>long</code> 与 <code>int</code> 同为 32 位，实际可工作；但属未定义行为区，编译告警可能被 Level4 吞掉。</td><td>Hamakaze 用户态</td></tr>
+
+<tr id="L-06"><td><b>L-06</b></td>
+<td>provider 41（Binalyze IREC）与 43（Razer）<code>MapDriver=NULL</code>，但 DB 的 <code>SupportedShellFlags</code> 仍为 <code>ALL_DEFAULT</code>，
+<code>Help/providers.md</code> 也照常列出。选择它们做映射时被 <code>KDUProviderVerifyActionType</code> 拦下（<a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/kduprov.cpp#L938-L951">kduprov.cpp:938-951</a>），
+行为安全但语义不清：能力应由 DB 位（如 <code>NO_MAP</code>）表达，而不是靠表里 NULL。</td><td>Tanikaze</td></tr>
+</tbody>
+</table>
+
+<h2>七、三模块边界复核：是否存在遗漏覆盖区</h2>
+
+<h3>7.1 Hamakaze 用户态与 Shared：功能面“整块掉线”</h3>
+<p>新入口 <code>int main()</code> 无参数（<a href="file:///workspace/KDU-ofucwsa2/Source/Hamakaze/main.cpp#L485-L487">main.cpp:485</a>），只做 stdin→map。
+因此 README 与 CHANGELOG 列出的命令中，<b>除 <code>-map</code> 的等价能力外全部不可达</b>：
+<code>-list / -listcsv / -diag / -prv / -ps / -pse / -psw / -pho(-pht/-phc/-phe) / -dmp / -dse / -scv / -drvn / -drvr</code>。</p>
+<table>
+<thead><tr><th>仍可达</th><th>已不可达（链接进产物但无调用者）</th></tr></thead>
+<tbody><tr>
+<td><code>main.cpp</code> 全流程、<code>kduprov</code> 的 Create/Release/Load DB、<code>compress</code>、<code>victim</code>、<code>drvmap</code>、<code>shellcode</code>、<code>pagewalk</code>、<code>envdetect</code>、<code>hvdetect</code>、<code>sup</code> 的装载/文件/注册表/随机数子集、<code>sym</code>（仅 provider 32）</td>
+<td><code>ps.cpp</code>（全部）、<code>dsefix.cpp</code>（ControlDSE/ControlDSE2/ci!g_CiOptions 扫描）、<code>provlist.cpp</code>、<code>diag.cpp</code>、<code>hash.cpp</code>、<code>sigcheck.cpp</code>、<code>ipcsvc.cpp</code>（除被 RegisterDriver 调用）、<code>provdb</code> 嵌入式、<code>tests\*</code>、<code>Utils\*</code></td>
+</tr></tbody>
+</table>
+<p><b>审查结论：</b>这些模块的缺陷目前“存在但不触发”，属<b>潜伏风险</b>；一旦恢复 CLI（或把功能并入 stdin 模式），
+§6 的 M-06、H-08、L-06 会立即升级为活跃问题。修复优先级建议：先决定产品形态（纯 stdin 还是保留 CLI），
+再决定是删除死代码（减小导入/字符串面，符合隐蔽目标）还是补齐入口。</p>
+
+<h3>7.2 idrv（35 个文件 / 约 9k 行）——本轮最大遗漏</h3>
+<p>本轮只做了<b>表 ↔ DB 的机械核对</b>（结果见 §2.2，全部通过）。<b>未</b>逐驱动审计：IOCTL 输入/输出缓冲区长度校验、
+<code>DeviceIoControl</code> 结构体版本差异、AES 请求加密（AsrDrv 系列）、Superfetch 翻译假设、以及各厂商驱动在 Win7–11 的行为差异。
+这部分与用户态缺陷不同：任何一处参数长度错误都可能让<b>我们没有权限控制的第三方驱动</b>去写任意内核内存，
+造成与 KDU 逻辑无关的垮机。建议下一轮以“每驱动一张契约表（IOCTL code / 输入结构 / 长度来源 / 是否校验）”的方式补审。</p>
+
+<h3>7.3 Hamakaze 内核侧：已覆盖但需 VM 才能定性的区域</h3>
+<ul class="tight">
+<li>shellcode V1/V2/V3 的 payload 头结构、<code>ScResolveImportForPayload</code> 的失败返回、<code>ScCreateFixedUnicodeString</code> 的长度校验：静态可判定为正确。</li>
+<li><code>ScAllocate</code> 的 Debug 分支（H-08）、物理暴力路径（C-03）、跨页顺序（M-11）：已定位，但“实际垮机概率/窗口大小”必须 VM 复现。</li>
+<li>未覆盖：shellcode 在目标内核中的实际执行（PatchGuard 时间窗、<code>PsCreateSystemThread</code> 回调被回调扫描发现）、
+<code>MmMapIoSpace</code> 类 provider 的物理页映射语义差异。</li>
+</ul>
+
+<h3>7.4 Tanikaze / 构建：链路完整性</h3>
+<p>数据库 <b>内容</b> 是自洽的（75 条、界内、单调），但 <b>生成链</b> 未接入任何自动化：<code>DBPACK</code>、<code>PCOMP</code>（部分接入 GH Actions）、
+<code>GenAsIo2Unlock</code>、<code>SiPolicyChecker</code> 均不在 <code>KDU.sln</code>；<code>kdu.db</code> 以二进制形式提交。
+判定：<b>可构建但不可复现</b>，且 provider 增删存在“忘记重打包”的静默漂移风险（M-07）。</p>
+
+<h2>八、Windows 7–11 兼容性风险矩阵</h2>
+<table>
+<thead><tr><th>OS</th><th>风险点</th><th>级别</th><th>依据 / 待验证</th></tr></thead>
+<tbody>
+<tr><td><b>Win7 SP1 (7601)</b></td><td><code>msdelta/ApplyDeltaB</code> 静态导入可能导致进程无法启动</td><td><span class="sev s-high">High</span></td><td>compress.cpp:20-23,207；需 <code>dumpbin /imports</code> + 实机启动</td></tr>
+<tr><td>Win7 SP0 (7600)</td><td><code>KDU_MIN_NTBUILDNUMBER=0x1DB1</code>，7600 被判定“需要更新系统”</td><td><span class="sev s-low">Low</span></td><td>consts.h:28；README 只写 “Windows 7”</td></tr>
+<tr><td>Win7 / Win8 / 8.1</td><td>10 个 Superfetch provider 无最低版本约束，会在此类系统上被尝试</td><td><span class="sev s-med">Medium</span></td><td>tanikaze.h 全部 Min=7601；sup.cpp 的 Superfetch 查询在旧系统行为未验证</td></tr>
+<tr><td>Win7 / Win8</td><td>EPROCESS 偏移缺失（<code>-ps</code> 系列不支持）</td><td><span class="sev s-med">Medium</span></td><td>ps.cpp:551-553；当前 CLI 不可达</td></tr>
+<tr><td>Win8.1 / Win10 早期</td><td><code>KDUGetEprocessOffsets</code> 仅覆盖 9600、10240、10586、14393、15063、17763…；10240–17763 的
+<code>ObjectTableOffset</code> 为 0，句柄表路径被保护性拒绝</td><td><span class="sev s-med">Medium</span></td><td>ps.cpp:482,539-540,970</td></tr>
+<tr><td>Win10 19041–22H2 / Win11 21H2–23H2</td><td>共享同一组偏移（19041），含 Server 2022</td><td><span class="sev s-low">Low</span></td><td>ps.cpp:527-540（CHANGELOG v1.4.6 已声明 Server 2022 支持）</td></tr>
+<tr><td>Win11 24H2/25H2/26H2</td><td>使用 26100 偏移组；<code>ci!g_CiOptions</code> 扫描模式需与 24H2 之后的 CI.dll 匹配</td><td><span class="sev s-med">Medium</span></td><td>ps.cpp:542-549；dsefix.cpp:218-352（CHANGELOG v1.4.3 修过 24H2 模式）</td></tr>
+<tr><td><b>Secure Boot / HVCI / VBS</b></td><td><code>SupportHVCI</code> 只在创建时决定“是否 abort”，不改变映射手法；HVCI 下对只读内核页的写入/执行会失败或直接 bugcheck</td><td><span class="sev s-high">High</span><br><span class="tag">需 VM 验证</span></td><td>kduprov.cpp:1146-1152；无 CI 覆盖</td></tr>
+<tr><td><b>微软易受攻击驱动黑名单</b></td><td>68 个 provider 中有相当比例已在官方黑名单（<code>Help/providers.md</code> 的 “MSFT blacklist*” 列），
+在启用内核阻止列表的新系统上 <code>NtLoadDriver</code> 直接失败</td><td><span class="sev s-med">Medium</span></td><td>Help/providers.md:91-155；属环境依赖，非代码缺陷，但需在 README 明确</td></tr>
+</tbody>
+</table>
+
+<h2>九、蓝屏 / 崩溃路径汇总（按确定性排序）</h2>
+<table>
+<thead><tr><th style="width:70px">编号</th><th>路径</th><th style="width:110px">确定性</th><th>后果</th><th style="width:90px">关联</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>畸形/截断 PE → 零化节区进入内核 → <code>DriverEntry</code> 执行零页</td><td><b>确定性</b>（输入可控）</td><td>0x50/0x1E/0x3B</td><td>C-02</td></tr>
+<tr><td>2</td><td>Debug 构建映射：payload 内为用户态函数地址 / bootstrap 越界写</td><td><b>确定性</b>（Debug 配置）</td><td>0x50 / 0xC0000005</td><td>H-08</td></tr>
+<tr><td>3</td><td>物理暴力写入无回滚 + 签名误匹配改写无关页</td><td><b>高</b>（14 个 provider）</td><td>0x1E/0x3B/0x7E</td><td>C-03</td></tr>
+<tr><td>4</td><td>入口 <code>jmp</code> 先于 stager 写入（跨页）</td><td>竞态（窗口窄）</td><td>执行垃圾指令</td><td>M-11</td></tr>
+<tr><td>5</td><td>超时后回滚与内核正在执行 stager 并发</td><td>竞态（5s 超时后）</td><td>0x1E</td><td>drvmap:864-909</td></tr>
+<tr><td>6</td><td>对已存在的真实厂商驱动发 IOCTL / 改 DACL</td><td>环境相关</td><td>厂商驱动 assert / 硬件异常</td><td>M-04</td></tr>
+<tr><td>7</td><td>HVCI/VBS 下写只读内核页或执行非映像页</td><td>环境相关</td><td>0xBE/0xFC/0x50</td><td>§8</td></tr>
+<tr><td>8</td><td>DB 解析越界 → 解压器读越界 / 把垃圾当驱动送入内核</td><td>输入相关</td><td>用户态崩溃 或 内核垮机</td><td>H-07</td></tr>
+</tbody>
+</table>
+
+<h2>十、修复优先级路线（建议顺序）</h2>
+<table>
+<thead><tr><th style="width:80px">阶段</th><th>内容</th><th>理由</th></tr></thead>
+<tbody>
+<tr><td><b>P0</b><br>先恢复可用性</td>
+<td>C-01（DB 名统一 + 绝对路径）、H-02（PostBuild 路径）、H-03（产物名统一）、H-01（补 ResourceCompile）</td>
+<td>不做这四项，构建链与默认运行链路都不成立，后续验证无从谈起。四项互不依赖，可一次性提交。</td></tr>
+<tr><td><b>P0</b><br>先堵确定性垮机</td>
+<td>C-02（PE 校验一律失败而非 break）、C-03（暴力路径加归档/回滚 + 收紧签名 + 改写入顺序）、H-08（Debug 映射守卫）</td>
+<td>这三条是“输入/配置一命中就必然垮机”，与“不引入蓝屏风险”的硬性要求直接冲突，必须先于任何隐蔽性优化。</td></tr>
+<tr><td><b>P1</b><br>收敛失败状态</td>
+<td>H-04（失败必卸载）、H-05（FILE_CREATE 语义）、H-06（异常退出清理）、H-07（DB 边界校验）、M-01/M-02（可观测性与真实错误码）</td>
+<td>共同目标：任何失败都不许留下“已加载驱动 / 已改页 / 已落盘文件 / 假成功”。这是痕迹与稳定性的交集。</td></tr>
+<tr><td><b>P1</b><br>兼容性定型</td>
+<td>H-10（msdelta 动态解析）、H-12（符号联网开关）、M-05（按 provider 设置 Min/Max 构建号）、M-06（标注 <code>-ps</code> 下限）</td>
+<td>决定“支持矩阵”到底是 7–11 还是 10–11；在 Win7 快照上跑通 <code>-diag</code> 等价自检后再写进 README。</td></tr>
+<tr><td><b>P2</b><br>结构治理</td>
+<td>M-03（表/DB 一致性断言）、M-07（DBPACK 进 CI + kdu.db 由源码生成）、M-08（工具链/路径）、M-09（移除 tests 与死代码）、M-10/M-11</td>
+<td>把“靠人记”的约束变成构建期约束；顺带减小产物导入面与字符串面（对隐蔽目标有正收益）。</td></tr>
+<tr><td><b>P3</b><br>需求裁决</td>
+<td>H-11（MmUnloadedDrivers/PiDDBCache/ hive/USN/ETW）、L-01…L-06</td>
+<td>H-11 不是“改代码”能单方面解决的：README 明确拒绝清理这些结构，而当前需求要求“不留痕迹”。需要产品层面选定验收口径，
+再决定是否实现（并评估 PatchGuard 触碰风险）。</td></tr>
+</tbody>
+</table>
+
+<h2>十一、建议的验证矩阵（脱离静态分析前必做）</h2>
+<table>
+<thead><tr><th>维度</th><th>取值</th><th>每组合需断言</th></tr></thead>
+<tbody>
+<tr><td>OS</td><td>Win7 SP1 x64、Win8.1 x64、Win10 19044/19045、Win11 22631/26100</td><td>进程能启动；<code>-diag</code> 等价自检通过；映射与卸载后无 bugcheck</td></tr>
+<tr><td>安全姿态</td><td>Secure Boot Off/On × HVCI Off/On × 内核阻止列表 Off/On</td><td>失败是否“干净失败”（不残留驱动/键/文件），错误码是否可区分</td></tr>
+<tr><td>Provider</td><td>至少覆盖 6 类代表：kvm 型（0）、物理翻译型（3）、物理暴力型（55）、自实现 MapDriver（21/25）、无 MapDriver（41/43）、Superfetch 型（66/67）</td><td>三类映射路径各跑通一次；失败路径确认回滚；确认无空指针调用</td></tr>
+<tr><td>输入</td><td>合法驱动、截断驱动（每节区各截一次）、节表越界、SizeOfImage 不一致、入口指向零化节</td><td>全部“拒绝执行且无内核写入”，无 bugcheck</td></tr>
+<tr><td>痕迹</td><td>每次运行后：<code>%TEMP%</code>、<code>System32\drivers</code>、<code>Services\*</code>、<code>MmUnloadedDrivers</code>、USN、Prefetch</td><td>形成基线 diff，明确“哪些痕迹是设计内保留”</td></tr>
+</tbody>
+</table>
+
+<footer>
+本报告为只读审查产物，未修改仓库任何文件；所有 <code>file:///</code> 链接指向本工作区内的源码行，供逐条复核。<br>
+结论分级口径：<b>Critical</b>=默认配置下功能阻断或确定性内核垮机；<b>High</b>=特定但常见条件下功能失效/稳定性受损/痕迹不可接受；
+<b>Medium</b>=健壮性与一致性缺陷；<b>Low</b>=可维护性与文档问题。<br>
+标注 <span class="tag">需 VM 验证</span> 的条目由静态分析给出“机制与后果”，实际触发率须在可快照 Windows 虚拟机中确认。
+</footer>
+
+</div>
+</body>
+</html>
