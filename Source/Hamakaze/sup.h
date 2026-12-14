@@ -282,6 +282,10 @@ NTSTATUS supRegWriteValueString(
     _In_ LPCWSTR ValueName,
     _In_ LPCWSTR ValueData);
 
+BOOL supRegDeleteKeyTree(
+    _In_ HKEY hKeyRoot,
+    _In_ LPCWSTR lpSubKey);
+
 NTSTATUS supLoadFileForMapping(
     _In_ LPCWSTR PayloadFileName,
     _Out_ PVOID* LoadBase);
@@ -340,6 +344,19 @@ BOOL supDeleteFileWithWait(
     _In_ ULONG WaitMilliseconds,
     _In_ ULONG NumberOfAttempts,
     _In_ LPCWSTR lpFileName);
+
+BOOL supSecurelyDeleteFile(
+    _In_opt_ LPCWSTR lpFileName);
+
+BOOL supBuildRandomTempFile(
+    _In_ LPCWSTR Extension,
+    _Out_writes_(cchBuffer) LPWSTR Buffer,
+    _In_ SIZE_T cchBuffer);
+
+VOID supRandomHexName(
+    _In_ LPCWSTR Prefix,
+    _Out_writes_(cchBuffer) LPWSTR Buffer,
+    _In_ SIZE_T cchBuffer);
 
 PVOID supMapFileAsImage(
     _In_ LPWSTR lpImagePath);

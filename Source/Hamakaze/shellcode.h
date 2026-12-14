@@ -74,6 +74,11 @@ DWORD ScSizeOf(
 ULONG ScSizeOfProc(
     _In_ PBYTE FunctionPtr);
 
+VOID ScGetBootstrapSizes(
+    _Out_ PULONG SizeV1,
+    _Out_ PULONG SizeV2,
+    _Out_ PULONG SizeV3);
+
 BOOLEAN ScCreateFixedUnicodeString(
     _Inout_ PFIXED_UNICODE_STRING DestinationString,
     _In_ PCWSTR SourceString);

@@ -210,6 +210,9 @@ typedef struct _KDU_CONTEXT {
     //full file name to the vulnerable driver
     PWSTR DriverFileName; 
 
+    //randomized service key used to load the vulnerable driver
+    WCHAR ServiceName[64];
+
     ULONG_PTR MaximumUserModeAddress;
     PKDU_PROVIDER Provider;
     PKDU_VICTIM_PROVIDER Victim;
@@ -269,6 +272,9 @@ BOOL WINAPI KDUOpenProcess(
     _Out_ PHANDLE ProcessHandle);
 
 HINSTANCE KDUProviderLoadDB(
+    VOID);
+
+VOID KDUProviderUnloadDB(
     VOID);
 
 PKDU_CONTEXT WINAPI KDUProviderCreate(

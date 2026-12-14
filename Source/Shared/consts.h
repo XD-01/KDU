@@ -36,13 +36,13 @@
 #define DRIVER_REGKEY           L"%wS\\System\\CurrentControlSet\\Services\\%wS"
 
 #define PROCEXP152              L"PROCEXP152"
-#define PROCEXP1627_DESC        L"Process Explorer v16"
-#define PROCEXP1702_DESC        L"Process Explorer v17"
+#define PROCEXP1627_DESC        L"System Provider v16"
+#define PROCEXP1702_DESC        L"System Provider v17"
 
 #define NTOSKRNL_EXE            L"ntoskrnl.exe"
 #define CI_DLL                  L"CI.dll"
 
-#define DRV64DLL                L"drv64.dll"
+#define DRV64DLL                L"dw.bin"
 #define DUMMYDLL                L"SB_SMBUS_SDK.dll"
 
 #define WINIO_BASE_DESC         "WinIo by Yariv Kaplan"

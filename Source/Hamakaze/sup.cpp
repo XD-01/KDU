@@ -2843,6 +2843,156 @@ BOOL supDeleteFileWithWait(
 }
 
 /*
+* supRandomHexName
+*
+* Purpose:
+*
+* Build prefix + 16 random hex characters.
+*
+*/
+VOID supRandomHexName(
+    _In_ LPCWSTR Prefix,
+    _Out_writes_(cchBuffer) LPWSTR Buffer,
+    _In_ SIZE_T cchBuffer)
+{
+    UCHAR randomBytes[8] = { 0 };
+    WCHAR szRandom[17];
+    ULONG i;
+
+    if (Buffer == NULL || cchBuffer == 0)
+        return;
+
+    Buffer[0] = 0;
+
+    if (!supGenRandom(randomBytes, sizeof(randomBytes)))
+        return;
+
+    for (i = 0; i < sizeof(randomBytes); i++)
+        swprintf_s(&szRandom[i * 2], 3, L"%02X", randomBytes[i]);
+    szRandom[16] = 0;
+
+    StringCchPrintfW(Buffer, cchBuffer, L"%ws%ws", Prefix, szRandom);
+}
+
+/*
+* supBuildRandomTempFile
+*
+* Purpose:
+*
+* Build a random file path inside %TEMP%.
+*
+*/
+BOOL supBuildRandomTempFile(
+    _In_ LPCWSTR Extension,
+    _Out_writes_(cchBuffer) LPWSTR Buffer,
+    _In_ SIZE_T cchBuffer)
+{
+    WCHAR szTemp[MAX_PATH + 1];
+    WCHAR szName[64];
+    DWORD cchTemp;
+
+    if (Buffer == NULL || cchBuffer == 0)
+        return FALSE;
+
+    Buffer[0] = 0;
+
+    cchTemp = GetTempPathW(MAX_PATH, szTemp);
+    if (cchTemp == 0 || cchTemp >= MAX_PATH)
+        return FALSE;
+
+    supRandomHexName(L"w", szName, RTL_NUMBER_OF(szName));
+    if (szName[0] == 0)
+        return FALSE;
+
+    if (FAILED(StringCchPrintfW(Buffer,
+        cchBuffer,
+        L"%ws%ws%ws",
+        szTemp,
+        szName,
+        (Extension != NULL) ? Extension : L"")))
+    {
+        Buffer[0] = 0;
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+/*
+* supSecurelyDeleteFile
+*
+* Purpose:
+*
+* Overwrite file contents before deleting it, then retry removal while the
+* previous owner (driver, loader, AV filter) releases the handle.
+*
+*/
+BOOL supSecurelyDeleteFile(
+    _In_opt_ LPCWSTR lpFileName)
+{
+    HANDLE hFile;
+    PBYTE zeroBuffer;
+    LARGE_INTEGER fileSize, position;
+    ULONG i;
+    BOOL bResult = FALSE;
+
+    if (lpFileName == NULL || lpFileName[0] == 0)
+        return FALSE;
+
+    hFile = CreateFileW(lpFileName,
+        GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        NULL,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        NULL);
+
+    if (hFile != INVALID_HANDLE_VALUE) {
+
+        zeroBuffer = (PBYTE)supHeapAlloc(0x10000);
+        if (zeroBuffer && GetFileSizeEx(hFile, &fileSize)) {
+
+            position.QuadPart = 0;
+            while (position.QuadPart < fileSize.QuadPart) {
+
+                DWORD bytesToWrite = 0x10000;
+                DWORD bytesWritten = 0;
+
+                if ((ULONGLONG)bytesToWrite > (ULONGLONG)(fileSize.QuadPart - position.QuadPart))
+                    bytesToWrite = (DWORD)(fileSize.QuadPart - position.QuadPart);
+
+                if (!WriteFile(hFile, zeroBuffer, bytesToWrite, &bytesWritten, NULL) ||
+                    bytesWritten == 0)
+                {
+                    break;
+                }
+
+                position.QuadPart += bytesWritten;
+            }
+
+            FlushFileBuffers(hFile);
+        }
+
+        if (zeroBuffer)
+            supHeapFree(zeroBuffer);
+
+        CloseHandle(hFile);
+    }
+
+    for (i = 0; i < 5; i++) {
+
+        if (DeleteFileW(lpFileName)) {
+            bResult = TRUE;
+            break;
+        }
+
+        Sleep(200);
+    }
+
+    return bResult;
+}
+
+/*
 * supMapFileAsImage
 *
 * Purpose:

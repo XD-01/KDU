@@ -1393,6 +1393,24 @@ ULONG ScSizeOfProc(
 }
 
 /*
+* ScGetBootstrapSizes
+*
+* Purpose:
+*
+* Report compiled bootstrap routine sizes for build-time validation.
+*
+*/
+VOID ScGetBootstrapSizes(
+    _Out_ PULONG SizeV1,
+    _Out_ PULONG SizeV2,
+    _Out_ PULONG SizeV3)
+{
+    if (SizeV1) *SizeV1 = ScSizeOfProc((PBYTE)ScDispatchRoutineV1);
+    if (SizeV2) *SizeV2 = ScSizeOfProc((PBYTE)ScDispatchRoutineV2);
+    if (SizeV3) *SizeV3 = ScSizeOfProc((PBYTE)ScDispatchRoutineV3);
+}
+
+/*
 * ScResolveFunctionByName
 *
 * Purpose:
@@ -1761,7 +1779,10 @@ VOID ScFree(
     _In_ ULONG ScSize
 )
 {
-    supFreeLockedMemory(ScBuffer, ScSize);
+    if (ScBuffer) {
+        RtlSecureZeroMemory(ScBuffer, ScSize);
+        supFreeLockedMemory(ScBuffer, ScSize);
+    }
 }
 
 /*

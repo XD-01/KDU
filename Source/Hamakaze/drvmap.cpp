@@ -203,6 +203,9 @@ BOOL KDUStorePayloadInSection(
 
     PIMAGE_NT_HEADERS ntHeader;
 
+    SIZE_T allocHeadSize = 0;
+    ULONG allocImageSize = 0;
+
     UNICODE_STRING uStr;
     OBJECT_ATTRIBUTES objAttr;
     PSECURITY_DESCRIPTOR sectionSD = NULL;
@@ -241,6 +244,8 @@ BOOL KDUStorePayloadInSection(
             break;
         }
 
+        allocHeadSize = cbPayloadHead;
+
         //
         // Allocate space for header per version.
         //
@@ -276,6 +281,7 @@ BOOL KDUStorePayloadInSection(
         // Resolve import (ntoskrnl only).
         //
         ULONG isz = ntHeader->OptionalHeader.SizeOfImage;
+        allocImageSize = isz;
 
         dataPtr = supHeapAlloc(isz);
         if (dataPtr) {
@@ -403,9 +409,15 @@ BOOL KDUStorePayloadInSection(
 
     SetLastError(RtlNtStatusToDosError(ntStatus));
 
-    if (dataPtr) supHeapFree(dataPtr);
+    if (dataPtr) {
+        RtlSecureZeroMemory(dataPtr, allocImageSize);
+        supHeapFree(dataPtr);
+    }
     if (sectionSD) supHeapFree(sectionSD);
-    if (pvPayloadHead.Ref) supHeapFree(pvPayloadHead.Ref);
+    if (pvPayloadHead.Ref) {
+        RtlSecureZeroMemory(pvPayloadHead.Ref, allocHeadSize);
+        supHeapFree(pvPayloadHead.Ref);
+    }
     if (defaultAcl) supHeapFree(defaultAcl);
 
     if (bSuccess == FALSE) {
